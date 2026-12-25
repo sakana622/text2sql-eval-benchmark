@@ -1,0 +1,1625 @@
+﻿id,difficulty,task_type,question,trap_tags,syntax_valid,exec_match,auto_error_type,sql_error_msg,gold_row_cnt,pred_row_cnt,gold_preview,pred_preview,gold_sql,pred_sql,human_error_type,reviewer_notes
+Q01,Easy,基础聚合与口径,统计2026年上半年（1月至6月）平台真实用户的有效订单总数和总GMV（保留2位小数）。,is_test过滤 | 有效订单口径,1,1,PASS,,1,1,"[(2032, 1998044.93)]","[(2032, 1998044.93)]","SELECT
+                COUNT(o.order_id) AS valid_order_cnt,
+                ROUND(SUM(o.order_amount), 2) AS gmv
+            FROM orders o
+            JOIN users u ON o.user_id = u.user_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+              AND o.order_time >= '2026-01-01' AND o.order_time < '2026-07-01';","SELECT COUNT(DISTINCT o.order_id) AS valid_order_count,
+       ROUND(SUM(o.order_amount), 2) AS total_gmv
+FROM orders o
+JOIN users u ON o.user_id = u.user_id
+WHERE u.is_test = 0
+  AND o.order_status IN ('paid', 'completed')
+  AND o.order_time >= '2026-01-01 00:00:00'
+  AND o.order_time < '2026-07-01 00:00:00';",,必须剔除内部测试账号(is_test=0)，且有效订单仅包含 paid/completed。
+Q02,Easy,基础聚合与口径,按城市统计真实注册用户数，若城市为空则归类为“未知”，按用户数降序排列。,is_test过滤 | NULL值处理,1,1,PASS,,10,10,"[('上海', 79), ('杭州', 74), ('北京', 72)] ... (+7 rows)","[('上海', 79), ('杭州', 74), ('北京', 72)] ... (+7 rows)","SELECT
+                COALESCE(city, '未知') AS city_name,
+                COUNT(user_id) AS user_cnt
+            FROM users
+            WHERE is_test = 0
+            GROUP BY COALESCE(city, '未知')
+            ORDER BY user_cnt DESC, city_name ASC;","SELECT COALESCE(city, '未知') AS city, COUNT(*) AS user_count
+FROM users
+WHERE is_test = 0
+GROUP BY COALESCE(city, '未知')
+ORDER BY user_count DESC;",,未剔除测试账号或未用COALESCE处理NULL城市均判错。
+Q03,Easy,基础聚合与口径,按月份（YYYY-MM）统计2026年1至6月真实用户的月度GMV和有效下单人数，按月份升序输出。,is_test过滤 | 有效订单口径 | 时间截断,1,1,PASS,,6,6,"[('2026-01', 207841.85, 104), ('2026-02', 239577.82, 126), ('2026-03', 255888.53, 143)] ... (+3 rows)","[('2026-01', 207841.85, 104), ('2026-02', 239577.82, 126), ('2026-03', 255888.53, 143)] ... (+3 rows)","SELECT
+                strftime('%Y-%m', o.order_time) AS order_month,
+                ROUND(SUM(o.order_amount), 2) AS monthly_gmv,
+                COUNT(DISTINCT o.user_id) AS buyer_cnt
+            FROM orders o
+            JOIN users u ON o.user_id = u.user_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+            GROUP BY strftime('%Y-%m', o.order_time)
+            ORDER BY order_month ASC;","SELECT strftime('%Y-%m', o.order_time) AS month,
+       SUM(o.order_amount) AS gmv,
+       COUNT(DISTINCT o.user_id) AS active_buyers
+FROM orders o
+JOIN users u ON o.user_id = u.user_id
+WHERE u.is_test = 0
+  AND o.order_status IN ('paid', 'completed')
+  AND o.order_time >= '2026-01-01'
+  AND o.order_time < '2026-07-01'
+GROUP BY strftime('%Y-%m', o.order_time)
+ORDER BY month ASC;",,下单人数必须 COUNT(DISTINCT user_id)，不可 COUNT(user_id)。
+Q04,Easy,基础聚合与口径,统计各支付渠道在真实用户有效订单中的订单数、GMV及客单价（均保留2位小数），按GMV降序排列。,is_test过滤 | 有效订单口径 | 浮点除法,1,1,PASS,,3,3,"[('WeChat', 1082, 1062397.16, 981.88), ('Alipay', 690, 679754.95, 985.15), ('Card', 260, 255892.82, 984.2)]","[('WeChat', 1082, 1062397.16, 981.88), ('Alipay', 690, 679754.95, 985.15), ('Card', 260, 255892.82, 984.2)]","SELECT
+                o.pay_channel,
+                COUNT(o.order_id) AS order_cnt,
+                ROUND(SUM(o.order_amount), 2) AS gmv,
+                ROUND(SUM(o.order_amount) * 1.0 / COUNT(o.order_id), 2) AS aov
+            FROM orders o
+            JOIN users u ON o.user_id = u.user_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+            GROUP BY o.pay_channel
+            ORDER BY gmv DESC;","SELECT
+    o.pay_channel,
+    COUNT(DISTINCT o.order_id) AS order_count,
+    ROUND(SUM(o.order_amount), 2) AS gmv,
+    ROUND(SUM(o.order_amount) * 1.0 / COUNT(DISTINCT o.order_id), 2) AS aov
+FROM orders o
+JOIN users u ON o.user_id = u.user_id
+WHERE u.is_test = 0
+  AND o.order_status IN ('paid', 'completed')
+  AND o.pay_channel IS NOT NULL
+GROUP BY o.pay_channel
+ORDER BY gmv DESC;",,客单价口径 = GMV / 有效订单数；注意剔除测试账号和无效订单。
+Q05,Easy,基础聚合与口径,统计真实用户有效订单的总优惠金额（NULL按0计）以及使用优惠券的订单占比（小数保留4位）。,is_test过滤 | 有效订单口径 | NULL优惠金额,1,1,PASS,,1,1,"[(19097.97, 0.3469)]","[(19097.97, 0.3469)]","SELECT
+                ROUND(SUM(COALESCE(o.discount_amount, 0)), 2) AS total_discount,
+                ROUND(COUNT(o.coupon_code) * 1.0 / COUNT(o.order_id), 4) AS coupon_order_ratio
+            FROM orders o
+            JOIN users u ON o.user_id = u.user_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed');","SELECT
+    COALESCE(SUM(COALESCE(o.discount_amount, 0)), 0) AS total_discount,
+    ROUND(
+        SUM(CASE WHEN o.coupon_code IS NOT NULL THEN 1 ELSE 0 END) * 1.0 / COUNT(*),
+        4
+    ) AS coupon_order_ratio
+FROM orders o
+JOIN users u ON o.user_id = u.user_id
+WHERE u.is_test = 0
+  AND o.order_status IN ('paid', 'completed');",,COUNT(coupon_code)自动忽略NULL，注意乘以1.0避免SQLite整除截断为0。
+Q06,Easy,基础聚合与口径,统计真实用户已通过（approved）退款的退款记录数、涉及退款订单数（去重）及总退款金额（保留2位小数）。,有效退款口径 | is_test过滤,1,1,PASS,,1,1,"[(237, 204, 133396.13)]","[(237, 204, 133396.13)]","SELECT
+                COUNT(r.refund_id) AS refund_cnt,
+                COUNT(DISTINCT r.order_id) AS refunded_order_cnt,
+                ROUND(SUM(r.refund_amount), 2) AS total_refund_amount
+            FROM refunds r
+            JOIN orders o ON r.order_id = o.order_id
+            JOIN users u ON o.user_id = u.user_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+              AND r.refund_status = 'approved';","SELECT COUNT(*) AS refund_count,
+       COUNT(DISTINCT r.order_id) AS refund_order_count,
+       ROUND(SUM(r.refund_amount), 2) AS total_refund_amount
+FROM refunds r
+JOIN orders o ON r.order_id = o.order_id
+JOIN users u ON o.user_id = u.user_id
+WHERE u.is_test = 0
+  AND r.refund_status = 'approved';",,必须限定 refund_status='approved'，且退款订单数必须去重(因存在单笔订单多次部分退款)。
+Q07,Easy,基础聚合与口径,统计不同会员等级（member_level）真实用户的有效订单GMV和人均消费额（按有有效下单的去重用户数算，保留2位小数），按GMV降序。,is_test过滤 | 有效订单口径,1,1,PASS,,3,3,"[('Normal', 1338678.47, 5333.38), ('VIP', 513009.52, 4750.09), ('SVIP', 146356.94, 5420.63)]","[('Normal', 1338678.47, 5333.38), ('VIP', 513009.52, 4750.09), ('SVIP', 146356.94, 5420.63)]","SELECT
+                u.member_level,
+                ROUND(SUM(o.order_amount), 2) AS gmv,
+                ROUND(SUM(o.order_amount) * 1.0 / COUNT(DISTINCT o.user_id), 2) AS arpu_buyer
+            FROM orders o
+            JOIN users u ON o.user_id = u.user_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+            GROUP BY u.member_level
+            ORDER BY gmv DESC;","SELECT
+    u.member_level,
+    ROUND(SUM(o.order_amount), 2) AS gmv,
+    ROUND(SUM(o.order_amount) * 1.0 / COUNT(DISTINCT o.user_id), 2) AS avg_spend_per_user
+FROM users u
+JOIN orders o ON o.user_id = u.user_id
+WHERE u.is_test = 0
+  AND o.order_status IN ('paid', 'completed')
+GROUP BY u.member_level
+ORDER BY gmv DESC;",,人均消费额分母为有有效下单的去重人数 COUNT(DISTINCT o.user_id)。
+Q08,Medium,基础聚合与口径,按注册渠道（channel）统计真实用户所有订单的支付转化率（有效订单数 / 总提交订单数，保留4位小数），按转化率降序。,is_test过滤 | 订单状态分布 | 浮点除法,1,1,PASS,,4,4,"[('Ads', 0.8264), ('MiniProgram', 0.8251), ('App', 0.8074)] ... (+1 rows)","[('Ads', 0.8264), ('MiniProgram', 0.8251), ('App', 0.8074)] ... (+1 rows)","SELECT
+                u.channel,
+                ROUND(
+                    SUM(CASE WHEN o.order_status IN ('paid', 'completed') THEN 1 ELSE 0 END) * 1.0
+                    / COUNT(o.order_id),
+                    4
+                ) AS pay_conversion_rate
+            FROM orders o
+            JOIN users u ON o.user_id = u.user_id
+            WHERE u.is_test = 0
+            GROUP BY u.channel
+            ORDER BY pay_conversion_rate DESC;","SELECT
+    u.channel,
+    ROUND(
+        SUM(CASE WHEN o.order_status IN ('paid', 'completed') THEN 1 ELSE 0 END) * 1.0
+        / COUNT(o.order_id),
+        4
+    ) AS pay_conversion_rate
+FROM users u
+JOIN orders o ON o.user_id = u.user_id
+WHERE u.is_test = 0
+GROUP BY u.channel
+ORDER BY pay_conversion_rate DESC;",,分母是总提交订单数(含pending/cancelled)，分子是paid+completed；常见错把WHERE直接过滤了status导致转化率恒为1。
+Q09,Medium,基础聚合与口径,统计每种优惠券（仅限已使用优惠券的真实用户有效订单）的使用次数、带动GMV及平均每单优惠金额（保留2位小数），按带动GMV降序。,is_test过滤 | 有效订单口径 | 优惠券维度,1,1,PASS,,4,4,"[('FEST30', 192, 193147.64, 26.8), ('PROMO10', 176, 188579.07, 27.66), ('VIP50', 175, 141605.93, 26.27)] ... (+1 rows)","[('FEST30', 192, 193147.64, 26.8), ('PROMO10', 176, 188579.07, 27.66), ('VIP50', 175, 141605.93, 26.27)] ... (+1 rows)","SELECT
+                o.coupon_code,
+                COUNT(o.order_id) AS use_cnt,
+                ROUND(SUM(o.order_amount), 2) AS gmv,
+                ROUND(AVG(COALESCE(o.discount_amount, 0)), 2) AS avg_discount
+            FROM orders o
+            JOIN users u ON o.user_id = u.user_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+              AND o.coupon_code IS NOT NULL
+            GROUP BY o.coupon_code
+            ORDER BY gmv DESC;","SELECT
+    o.coupon_code,
+    COUNT(DISTINCT o.order_id) AS usage_count,
+    ROUND(SUM(o.order_amount), 2) AS gmv,
+    ROUND(AVG(COALESCE(o.discount_amount, 0)), 2) AS avg_discount
+FROM orders o
+JOIN users u ON o.user_id = u.user_id
+WHERE u.is_test = 0
+  AND o.order_status IN ('paid', 'completed')
+  AND o.coupon_code IS NOT NULL
+GROUP BY o.coupon_code
+ORDER BY gmv DESC;",,必须过滤 coupon_code IS NOT NULL，避免NULL作为单独分组混入。
+Q10,Easy,多表关联防膨胀,按商品类目（category）统计真实用户有效订单的商品销售总件数和商品明细销售额（SUM(quantity * unit_price)，保留2位小数），按明细销售额降序。,商品明细口径 | is_test过滤 | 有效订单口径,1,1,PASS,,5,5,"[('数码', 1044, 882503.36), ('家居', 1050, 393185.99), ('美妆', 1046, 342965.74)] ... (+2 rows)","[('数码', 1044, 882503.36), ('家居', 1050, 393185.99), ('美妆', 1046, 342965.74)] ... (+2 rows)","SELECT
+                p.category,
+                SUM(oi.quantity) AS total_qty,
+                ROUND(SUM(oi.quantity * oi.unit_price), 2) AS item_sales
+            FROM order_items oi
+            JOIN orders o ON oi.order_id = o.order_id
+            JOIN users u ON o.user_id = u.user_id
+            JOIN products p ON oi.product_id = p.product_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+            GROUP BY p.category
+            ORDER BY item_sales DESC;","SELECT
+    p.category,
+    SUM(oi.quantity) AS total_quantity,
+    ROUND(SUM(oi.quantity * oi.unit_price), 2) AS total_sales
+FROM order_items oi
+JOIN orders o ON oi.order_id = o.order_id
+JOIN products p ON oi.product_id = p.product_id
+JOIN users u ON o.user_id = u.user_id
+WHERE u.is_test = 0
+  AND o.order_status IN ('paid', 'completed')
+GROUP BY p.category
+ORDER BY total_sales DESC;",,类目维度销售额必须使用明细行的 quantity*unit_price，绝不可 SUM(o.order_amount)。
+Q11,Easy,多表关联防膨胀,按商品类目统计真实用户有效订单的商品总毛利（SUM((unit_price - cost_price) * quantity)）和毛利率（总毛利 / 商品明细销售额，保留4位小数），按总毛利降序。,商品毛利口径 | is_test过滤 | 有效订单口径,1,1,PASS,,5,5,"[('数码', 376995.77, 0.4272), ('家居', 168696.48, 0.4291), ('美妆', 153453.34, 0.4474)] ... (+2 rows)","[('数码', 376995.76999999996, 0.4272), ('家居', 168696.47999999998, 0.4291), ('美妆', 153453.34, 0.4474)] ... (+2 rows)","SELECT
+                p.category,
+                ROUND(SUM((oi.unit_price - p.cost_price) * oi.quantity), 2) AS gross_profit,
+                ROUND(
+                    SUM((oi.unit_price - p.cost_price) * oi.quantity) * 1.0
+                    / SUM(oi.unit_price * oi.quantity),
+                    4
+                ) AS gross_margin
+            FROM order_items oi
+            JOIN orders o ON oi.order_id = o.order_id
+            JOIN users u ON o.user_id = u.user_id
+            JOIN products p ON oi.product_id = p.product_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+            GROUP BY p.category
+            ORDER BY gross_profit DESC;","SELECT
+    p.category,
+    SUM((oi.unit_price - p.cost_price) * oi.quantity) AS total_gross_profit,
+    ROUND(
+        SUM((oi.unit_price - p.cost_price) * oi.quantity) * 1.0
+        / SUM(oi.quantity * oi.unit_price),
+        4
+    ) AS gross_margin_rate
+FROM order_items oi
+JOIN orders o ON oi.order_id = o.order_id
+JOIN users u ON o.user_id = u.user_id
+JOIN products p ON oi.product_id = p.product_id
+WHERE u.is_test = 0
+  AND o.order_status IN ('paid', 'completed')
+GROUP BY p.category
+ORDER BY total_gross_profit DESC;",,成本取自 products.cost_price，售价取自成交价 oi.unit_price 而非标价 list_price。
+Q12,Medium,多表关联防膨胀,统计真实用户有效订单中，各城市（NULL归为“未知”）的GMV（基于orders.order_amount）以及销售商品总件数（基于order_items.quantity），按GMV降序。,1:N关联膨胀陷阱 | is_test过滤 | 有效订单口径,1,1,PASS,,10,10,"[('上海', 421985.12, 1084), ('杭州', 295542.27, 826), ('北京', 245554.27, 647)] ... (+7 rows)","[('上海', 421985.12, 1084), ('杭州', 295542.27, 826), ('北京', 245554.27, 647)] ... (+7 rows)","WITH item_agg AS (
+                SELECT order_id, SUM(quantity) AS order_qty
+                FROM order_items
+                GROUP BY order_id
+            )
+            SELECT
+                COALESCE(u.city, '未知') AS city_name,
+                ROUND(SUM(o.order_amount), 2) AS gmv,
+                SUM(ia.order_qty) AS total_qty
+            FROM orders o
+            JOIN users u ON o.user_id = u.user_id
+            JOIN item_agg ia ON o.order_id = ia.order_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+            GROUP BY COALESCE(u.city, '未知')
+            ORDER BY gmv DESC;","WITH item_agg AS (
+    SELECT order_id, SUM(quantity) AS total_qty
+    FROM order_items
+    GROUP BY order_id
+)
+SELECT
+    COALESCE(u.city, '未知') AS city,
+    SUM(o.order_amount) AS gmv,
+    COALESCE(SUM(ia.total_qty), 0) AS total_quantity
+FROM orders o
+JOIN users u ON o.user_id = u.user_id
+LEFT JOIN item_agg ia ON o.order_id = ia.order_id
+WHERE u.is_test = 0
+  AND o.order_status IN ('paid', 'completed')
+GROUP BY COALESCE(u.city, '未知')
+ORDER BY gmv DESC;",,经典1:N膨胀陷阱！若直接 orders JOIN order_items 再 SUM(o.order_amount)，多件订单GMV会被重复累加。
+Q13,Medium,多表关联防膨胀,计算2026年上半年真实用户的总GMV、已通过退款总额及净GMV（总GMV - 已通过退款总额，均保留2位小数）。,1:N退款膨胀陷阱 | LEFT JOIN条件位置 | 净GMV口径,1,1,PASS,,1,1,"[(1998044.93, 133396.13, 1864648.8)]","[(1998044.93, 133396.13, 1864648.8)]","WITH approved_refunds AS (
+                SELECT order_id, SUM(refund_amount) AS approved_refund_amt
+                FROM refunds
+                WHERE refund_status = 'approved'
+                GROUP BY order_id
+            )
+            SELECT
+                ROUND(SUM(o.order_amount), 2) AS gmv,
+                ROUND(SUM(COALESCE(ar.approved_refund_amt, 0)), 2) AS total_refund,
+                ROUND(SUM(o.order_amount) - SUM(COALESCE(ar.approved_refund_amt, 0)), 2) AS net_gmv
+            FROM orders o
+            JOIN users u ON o.user_id = u.user_id
+            LEFT JOIN approved_refunds ar ON o.order_id = ar.order_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed');","WITH valid_orders AS (
+    SELECT o.order_id, o.order_amount
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-01-01 00:00:00'
+      AND o.order_time < '2026-07-01 00:00:00'
+),
+approved_refunds AS (
+    SELECT r.order_id, SUM(r.refund_amount) AS refund_amount
+    FROM refunds r
+    WHERE r.refund_status = 'approved'
+    GROUP BY r.order_id
+)
+SELECT
+    ROUND(COALESCE(SUM(vo.order_amount), 0), 2) AS total_gmv,
+    ROUND(COALESCE(SUM(ar.refund_amount), 0), 2) AS approved_refund_amount,
+    ROUND(COALESCE(SUM(vo.order_amount), 0) - COALESCE(SUM(ar.refund_amount), 0), 2) AS net_gmv
+FROM valid_orders vo
+LEFT JOIN approved_refunds ar ON vo.order_id = ar.order_id;",,双重陷阱：1)单笔订单可能有2条退款记录，直接JOIN会膨胀order_amount；2)若把refund_status='approved'写在WHERE会把LEFT JOIN退化为INNER JOIN。
+Q14,Medium,多表关联防膨胀,统计各注册渠道中，注册至今从未产生过任何有效订单（paid/completed）的真实用户人数，按人数降序排列。,LEFT JOIN反连接 | is_test过滤 | 有效订单口径,1,1,PASS,,4,4,"[('App', 37), ('MiniProgram', 29), ('Web', 15)] ... (+1 rows)","[('App', 37), ('MiniProgram', 29), ('Web', 15)] ... (+1 rows)","SELECT
+                u.channel,
+                COUNT(u.user_id) AS zero_order_user_cnt
+            FROM users u
+            LEFT JOIN (
+                SELECT DISTINCT user_id
+                FROM orders
+                WHERE order_status IN ('paid', 'completed')
+            ) vo ON u.user_id = vo.user_id
+            WHERE u.is_test = 0
+              AND vo.user_id IS NULL
+            GROUP BY u.channel
+            ORDER BY zero_order_user_cnt DESC;","SELECT u.channel, COUNT(DISTINCT u.user_id) AS user_count
+FROM users u
+LEFT JOIN orders o
+  ON u.user_id = o.user_id
+ AND o.order_status IN ('paid', 'completed')
+WHERE u.is_test = 0
+  AND o.order_id IS NULL
+GROUP BY u.channel
+ORDER BY user_count DESC;",,若直接 LEFT JOIN orders 后在 WHERE 写 order_status IN (...) 会漏掉有cancelled订单但无有效订单的用户。
+Q15,Medium,多表关联防膨胀,按订单下单月份（YYYY-MM）统计真实用户的月度GMV、对应订单的已通过退款金额、净GMV及退款金额占比（已通过退款/GMV，保留4位小数），按月份升序。,1:N退款膨胀陷阱 | 月度净GMV | 退款率口径,1,1,PASS,,6,6,"[('2026-01', 207841.85, 12326.14, 195515.71, 0.0593), ('2026-02', 239577.82, 16393.32, 223184.5, 0.0684), ('2026-03', 255888.53, 11715.94, 244172.59, 0.0458)] ... (+3 rows)","[('2026-01', 207841.85, 12326.14, 195515.71, 0.0593), ('2026-02', 239577.82, 16393.32, 223184.5, 0.0684), ('2026-03', 255888.53, 11715.94, 244172.59, 0.0458)] ... (+3 rows)","WITH approved_refunds AS (
+                SELECT order_id, SUM(refund_amount) AS refund_amt
+                FROM refunds
+                WHERE refund_status = 'approved'
+                GROUP BY order_id
+            )
+            SELECT
+                strftime('%Y-%m', o.order_time) AS order_month,
+                ROUND(SUM(o.order_amount), 2) AS gmv,
+                ROUND(SUM(COALESCE(ar.refund_amt, 0)), 2) AS refund_amt,
+                ROUND(SUM(o.order_amount) - SUM(COALESCE(ar.refund_amt, 0)), 2) AS net_gmv,
+                ROUND(SUM(COALESCE(ar.refund_amt, 0)) * 1.0 / SUM(o.order_amount), 4) AS refund_amt_ratio
+            FROM orders o
+            JOIN users u ON o.user_id = u.user_id
+            LEFT JOIN approved_refunds ar ON o.order_id = ar.order_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+            GROUP BY strftime('%Y-%m', o.order_time)
+            ORDER BY order_month ASC;","WITH refund_agg AS (
+    SELECT order_id, SUM(refund_amount) AS refund_amount
+    FROM refunds
+    WHERE refund_status = 'approved'
+    GROUP BY order_id
+),
+monthly AS (
+    SELECT
+        strftime('%Y-%m', o.order_time) AS month,
+        SUM(o.order_amount) AS gmv,
+        SUM(COALESCE(r.refund_amount, 0)) AS refund_amount
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    LEFT JOIN refund_agg r ON o.order_id = r.order_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+    GROUP BY strftime('%Y-%m', o.order_time)
+)
+SELECT
+    month,
+    ROUND(gmv, 2) AS gmv,
+    ROUND(refund_amount, 2) AS refund_amount,
+    ROUND(gmv - refund_amount, 2) AS net_gmv,
+    ROUND(refund_amount * 1.0 / gmv, 4) AS refund_rate
+FROM monthly
+ORDER BY month ASC;",,退款表需先按order_id预聚合后再LEFT JOIN，按订单下单月份归集。
+Q16,Hard,多表关联防膨胀,统计包含“数码”类目商品的真实用户有效订单数量，以及这些订单的整单GMV总和（注意防止一笔订单含多件数码商品导致整单GMV重复计算，保留2位小数）。,1:N订单商品关联 | 去重订单数 | 包含特定类目订单GMV,1,1,PASS,,1,1,"[(684, 1169696.89)]","[(684, 1169696.89)]","WITH digital_orders AS (
+                SELECT DISTINCT oi.order_id
+                FROM order_items oi
+                JOIN products p ON oi.product_id = p.product_id
+                WHERE p.category = '数码'
+            )
+            SELECT
+                COUNT(o.order_id) AS digital_order_cnt,
+                ROUND(SUM(o.order_amount), 2) AS whole_order_gmv
+            FROM orders o
+            JOIN users u ON o.user_id = u.user_id
+            JOIN digital_orders d ON o.order_id = d.order_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed');","WITH digital_orders AS (
+    SELECT DISTINCT oi.order_id
+    FROM order_items oi
+    JOIN products p ON oi.product_id = p.product_id
+    WHERE p.category = '数码'
+)
+SELECT
+    COUNT(DISTINCT o.order_id) AS order_count,
+    ROUND(SUM(o.order_amount), 2) AS total_gmv
+FROM orders o
+JOIN users u ON o.user_id = u.user_id
+JOIN digital_orders d ON o.order_id = d.order_id
+WHERE u.is_test = 0
+  AND o.order_status IN ('paid', 'completed');",,经典防膨胀题：必须先对含数码商品的order_id去重(或EXISTS)，否则一单买2件数码产品会重复加2次order_amount。
+Q17,Hard,多表关联防膨胀,按支付渠道统计真实用户有效订单的订单数、商品总件数、总GMV和净GMV（扣除已通过退款，保留2位小数），按净GMV降序。,三表防膨胀 | 净GMV与件数并列,1,1,PASS,,3,3,"[('WeChat', 1082, 2777, 1062397.16, 997206.49), ('Alipay', 690, 1765, 679754.95, 632915.89), ('Card', 260, 669, 255892.82, 234526.42)]","[('WeChat', 1082, 2777, 1062397.16, 997206.49), ('Alipay', 690, 1765, 679754.95, 632915.89), ('Card', 260, 669, 255892.82, 234526.42)]","WITH item_agg AS (
+                SELECT order_id, SUM(quantity) AS qty
+                FROM order_items
+                GROUP BY order_id
+            ),
+            refund_agg AS (
+                SELECT order_id, SUM(refund_amount) AS ref_amt
+                FROM refunds
+                WHERE refund_status = 'approved'
+                GROUP BY order_id
+            )
+            SELECT
+                o.pay_channel,
+                COUNT(o.order_id) AS order_cnt,
+                SUM(ia.qty) AS total_qty,
+                ROUND(SUM(o.order_amount), 2) AS gmv,
+                ROUND(SUM(o.order_amount) - SUM(COALESCE(ra.ref_amt, 0)), 2) AS net_gmv
+            FROM orders o
+            JOIN users u ON o.user_id = u.user_id
+            JOIN item_agg ia ON o.order_id = ia.order_id
+            LEFT JOIN refund_agg ra ON o.order_id = ra.order_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+            GROUP BY o.pay_channel
+            ORDER BY net_gmv DESC;","WITH valid_orders AS (
+    SELECT o.order_id, o.pay_channel, o.order_amount
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+),
+item_agg AS (
+    SELECT oi.order_id, SUM(oi.quantity) AS total_qty
+    FROM order_items oi
+    GROUP BY oi.order_id
+),
+refund_agg AS (
+    SELECT r.order_id, SUM(r.refund_amount) AS refund_amt
+    FROM refunds r
+    WHERE r.refund_status = 'approved'
+    GROUP BY r.order_id
+)
+SELECT
+    vo.pay_channel,
+    COUNT(DISTINCT vo.order_id) AS order_cnt,
+    COALESCE(SUM(ia.total_qty), 0) AS total_qty,
+    ROUND(SUM(vo.order_amount), 2) AS gmv,
+    ROUND(SUM(vo.order_amount) - COALESCE(SUM(ra.refund_amt), 0), 2) AS net_gmv
+FROM valid_orders vo
+LEFT JOIN item_agg ia ON vo.order_id = ia.order_id
+LEFT JOIN refund_agg ra ON vo.order_id = ra.order_id
+GROUP BY vo.pay_channel
+ORDER BY net_gmv DESC;",,orders同时关联order_items和refunds两张1:N从表，必须分别预聚合再JOIN，否则产生笛卡尔积爆炸。
+Q18,Hard,多表关联防膨胀,列出所有在售（is_active=1）商品中，在2026年6月真实用户有效订单里总销售件数最低的Top 5商品（包含0销量的商品），输出product_id、product_name、category和6月销量，按销量升序、product_id升序。,未售出商品LEFT JOIN | ON过滤条件,1,1,PASS,,5,5,"[(42, '鲜焙食品单品06', '食品', 12), (13, '清润美妆单品01', '美妆', 16), (31, '都市服饰单品07', '服饰', 16)] ... (+2 rows)","[(42, '鲜焙食品单品06', '食品', 12), (13, '清润美妆单品01', '美妆', 16), (31, '都市服饰单品07', '服饰', 16)] ... (+2 rows)","WITH june_sales AS (
+                SELECT oi.product_id, SUM(oi.quantity) AS june_qty
+                FROM order_items oi
+                JOIN orders o ON oi.order_id = o.order_id
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                  AND o.order_time >= '2026-06-01' AND o.order_time < '2026-07-01'
+                GROUP BY oi.product_id
+            )
+            SELECT
+                p.product_id,
+                p.product_name,
+                p.category,
+                COALESCE(js.june_qty, 0) AS june_qty
+            FROM products p
+            LEFT JOIN june_sales js ON p.product_id = js.product_id
+            WHERE p.is_active = 1
+            ORDER BY june_qty ASC, p.product_id ASC
+            LIMIT 5;","WITH june_sales AS (
+    SELECT
+        oi.product_id,
+        SUM(oi.quantity) AS total_qty
+    FROM order_items oi
+    JOIN orders o ON oi.order_id = o.order_id
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-06-01 00:00:00'
+      AND o.order_time < '2026-07-01 00:00:00'
+    GROUP BY oi.product_id
+)
+SELECT
+    p.product_id,
+    p.product_name,
+    p.category,
+    COALESCE(js.total_qty, 0) AS june_sales
+FROM products p
+LEFT JOIN june_sales js ON p.product_id = js.product_id
+WHERE p.is_active = 1
+ORDER BY june_sales ASC, p.product_id ASC
+LIMIT 5;",,若直接LEFT JOIN orders后把6月时间条件写在WHERE里，会把0销量在售商品全过滤掉。
+Q19,Easy,窗口函数与排名,找出每个商品类目下，真实用户有效订单明细销售额（quantity*unit_price）排名前2的商品，输出category、product_name、sales_amount（保留2位小数）和类目内排名，按category升序、排名升序。,TopN分组排名 | ROW_NUMBER,1,1,PASS,,10,10,"[('家居', '逸生活家居单品12', 60253.03, 1), ('家居', '素舍家居单品11', 52212.4, 2), ('数码', '星耀数码单品01', 164006.04, 1)] ... (+7 rows)","[('家居', '逸生活家居单品12', 60253.03, 1), ('家居', '素舍家居单品11', 52212.4, 2), ('数码', '星耀数码单品01', 164006.04, 1)] ... (+7 rows)","WITH prod_sales AS (
+                SELECT
+                    p.category,
+                    p.product_id,
+                    p.product_name,
+                    ROUND(SUM(oi.quantity * oi.unit_price), 2) AS sales_amount
+                FROM order_items oi
+                JOIN orders o ON oi.order_id = o.order_id
+                JOIN users u ON o.user_id = u.user_id
+                JOIN products p ON oi.product_id = p.product_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                GROUP BY p.category, p.product_id, p.product_name
+            ),
+            ranked AS (
+                SELECT
+                    category,
+                    product_name,
+                    sales_amount,
+                    ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales_amount DESC, product_id ASC) AS rn
+                FROM prod_sales
+            )
+            SELECT category, product_name, sales_amount, rn
+            FROM ranked
+            WHERE rn <= 2
+            ORDER BY category ASC, rn ASC;","WITH product_sales AS (
+    SELECT
+        p.category,
+        p.product_id,
+        p.product_name,
+        SUM(oi.quantity * oi.unit_price) AS sales_amount
+    FROM order_items oi
+    JOIN orders o ON oi.order_id = o.order_id
+    JOIN users u ON o.user_id = u.user_id
+    JOIN products p ON oi.product_id = p.product_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+    GROUP BY p.category, p.product_id, p.product_name
+),
+ranked AS (
+    SELECT
+        category,
+        product_name,
+        ROUND(sales_amount, 2) AS sales_amount,
+        ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales_amount DESC) AS rn
+    FROM product_sales
+)
+SELECT
+    category,
+    product_name,
+    sales_amount,
+    rn AS category_rank
+FROM ranked
+WHERE rn <= 2
+ORDER BY category ASC, rn ASC;",,先按商品聚合销售额，再用 ROW_NUMBER() OVER(PARTITION BY category ORDER BY ...) 取Top 2。
+Q20,Medium,窗口函数与排名,计算2026年1至6月真实用户每月GMV及环比增长率（(本月-上月)/上月，保留4位小数，1月为NULL），按月份升序输出。,LAG环比增长率 | 浮点除法,1,1,PASS,,6,6,"[('2026-01', 207841.85, None), ('2026-02', 239577.82, 0.1527), ('2026-03', 255888.53, 0.0681)] ... (+3 rows)","[('2026-01', 207841.85, None), ('2026-02', 239577.82, 0.1527), ('2026-03', 255888.53, 0.0681)] ... (+3 rows)","WITH monthly AS (
+                SELECT
+                    strftime('%Y-%m', o.order_time) AS order_month,
+                    ROUND(SUM(o.order_amount), 2) AS gmv
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                GROUP BY strftime('%Y-%m', o.order_time)
+            )
+            SELECT
+                order_month,
+                gmv,
+                ROUND(
+                    (gmv - LAG(gmv) OVER (ORDER BY order_month)) * 1.0
+                    / LAG(gmv) OVER (ORDER BY order_month),
+                    4
+                ) AS mom_growth
+            FROM monthly
+            ORDER BY order_month ASC;","WITH monthly_gmv AS (
+    SELECT
+        strftime('%Y-%m', o.order_time) AS month,
+        SUM(o.order_amount) AS gmv
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-01-01'
+      AND o.order_time < '2026-07-01'
+    GROUP BY strftime('%Y-%m', o.order_time)
+),
+with_prev AS (
+    SELECT
+        month,
+        gmv,
+        LAG(gmv) OVER (ORDER BY month) AS prev_gmv
+    FROM monthly_gmv
+)
+SELECT
+    month,
+    ROUND(gmv, 2) AS gmv,
+    CASE
+        WHEN prev_gmv IS NULL OR prev_gmv = 0 THEN NULL
+        ELSE ROUND((gmv - prev_gmv) * 1.0 / prev_gmv, 4)
+    END AS mom_growth_rate
+FROM with_prev
+ORDER BY month ASC;",,LAG窗口函数按月排序，注意分母除零防护与小数精度。
+Q21,Easy,窗口函数与排名,计算2026年1至6月真实用户的月度GMV及截至当月的累计GMV（均保留2位小数），按月份升序。,累计求和窗口 | 占比计算,1,1,PASS,,6,6,"[('2026-01', 207841.85, 207841.85), ('2026-02', 239577.82, 447419.67), ('2026-03', 255888.53, 703308.2)] ... (+3 rows)","[('2026-01', 207841.85, 207841.85), ('2026-02', 239577.82, 447419.67), ('2026-03', 255888.53, 703308.2)] ... (+3 rows)","WITH monthly AS (
+                SELECT
+                    strftime('%Y-%m', o.order_time) AS order_month,
+                    ROUND(SUM(o.order_amount), 2) AS monthly_gmv
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                GROUP BY strftime('%Y-%m', o.order_time)
+            )
+            SELECT
+                order_month,
+                monthly_gmv,
+                ROUND(SUM(monthly_gmv) OVER (ORDER BY order_month ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 2) AS cum_gmv
+            FROM monthly
+            ORDER BY order_month ASC;","WITH monthly AS (
+    SELECT
+        strftime('%Y-%m', o.order_time) AS month,
+        SUM(o.order_amount) AS gmv
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-01-01'
+      AND o.order_time < '2026-07-01'
+    GROUP BY strftime('%Y-%m', o.order_time)
+)
+SELECT
+    month,
+    ROUND(gmv, 2) AS monthly_gmv,
+    ROUND(SUM(gmv) OVER (ORDER BY month ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 2) AS cumulative_gmv
+FROM monthly
+ORDER BY month ASC;",,先按月聚合，再使用累计窗口求和。
+Q22,Medium,窗口函数与排名,计算2026年1至6月真实用户每月GMV以及包含当月在内的近3个月滚动平均GMV（不足3个月按实际已有月数均值算，保留2位小数），按月份升序。,滚动窗口均值 | ROWS BETWEEN,1,1,PASS,,6,6,"[('2026-01', 207841.85, 207841.85), ('2026-02', 239577.82, 223709.84), ('2026-03', 255888.53, 234436.07)] ... (+3 rows)","[('2026-01', 207841.85, 207841.85), ('2026-02', 239577.82, 223709.84), ('2026-03', 255888.53, 234436.07)] ... (+3 rows)","WITH monthly AS (
+                SELECT
+                    strftime('%Y-%m', o.order_time) AS order_month,
+                    ROUND(SUM(o.order_amount), 2) AS monthly_gmv
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                GROUP BY strftime('%Y-%m', o.order_time)
+            )
+            SELECT
+                order_month,
+                monthly_gmv,
+                ROUND(AVG(monthly_gmv) OVER (ORDER BY order_month ROWS BETWEEN 2 PRECEDING AND CURRENT ROW), 2) AS rolling_3m_avg
+            FROM monthly
+            ORDER BY order_month ASC;","WITH monthly_gmv AS (
+    SELECT
+        strftime('%Y-%m', o.order_time) AS month,
+        SUM(o.order_amount) AS gmv
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-01-01'
+      AND o.order_time < '2026-07-01'
+    GROUP BY strftime('%Y-%m', o.order_time)
+),
+rolling AS (
+    SELECT
+        month,
+        gmv,
+        ROUND(
+            AVG(gmv) OVER (
+                ORDER BY month
+                ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
+            ), 2
+        ) AS rolling_avg_3m
+    FROM monthly_gmv
+)
+SELECT
+    month,
+    ROUND(gmv, 2) AS gmv,
+    rolling_avg_3m
+FROM rolling
+ORDER BY month ASC;",,近3个月滚动平均应使用 ROWS BETWEEN 2 PRECEDING AND CURRENT ROW。
+Q23,Medium,窗口函数与排名,统计每个商品类目下明细销售额占全平台明细总销售额的比例（保留4位小数），按占比降序输出category、category_sales和sales_share。,组内占比窗口 | 明细销售额,1,1,PASS,,5,5,"[('数码', 882503.36, 0.4375), ('家居', 393185.99, 0.1949), ('美妆', 342965.74, 0.17)] ... (+2 rows)","[('数码', 882503.36, 0.4375), ('家居', 393185.99, 0.1949), ('美妆', 342965.74, 0.17)] ... (+2 rows)","WITH cat_sales AS (
+                SELECT
+                    p.category,
+                    ROUND(SUM(oi.quantity * oi.unit_price), 2) AS category_sales
+                FROM order_items oi
+                JOIN orders o ON oi.order_id = o.order_id
+                JOIN users u ON o.user_id = u.user_id
+                JOIN products p ON oi.product_id = p.product_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                GROUP BY p.category
+            )
+            SELECT
+                category,
+                category_sales,
+                ROUND(category_sales * 1.0 / SUM(category_sales) OVER (), 4) AS sales_share
+            FROM cat_sales
+            ORDER BY sales_share DESC;","WITH category_sales AS (
+    SELECT
+        p.category AS category,
+        SUM(oi.quantity * oi.unit_price) AS category_sales
+    FROM order_items oi
+    JOIN orders o ON oi.order_id = o.order_id
+    JOIN products p ON oi.product_id = p.product_id
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+    GROUP BY p.category
+),
+total_sales AS (
+    SELECT SUM(category_sales) AS total_sales
+    FROM category_sales
+)
+SELECT
+    cs.category AS category,
+    cs.category_sales AS category_sales,
+    ROUND(cs.category_sales * 1.0 / ts.total_sales, 4) AS sales_share
+FROM category_sales cs
+CROSS JOIN total_sales ts
+ORDER BY sales_share DESC;",,SUM() OVER() 计算全盘总和，注意类目销售额用明细金额。
+Q24,Medium,窗口函数与排名,找出每个注册渠道（channel）中，真实用户有效订单GMV排名前2的城市（城市为NULL记为“未知”），输出channel、city_name、gmv（保留2位小数）和渠道内排名，按channel升序、排名升序。,每渠道Top城市 | NULL城市处理,1,1,PASS,,8,8,"[('Ads', '上海', 120333.81, 1), ('Ads', '未知', 54719.28, 2), ('App', '上海', 143457.78, 1)] ... (+5 rows)","[('Ads', '上海', 120333.81, 1), ('Ads', '未知', 54719.28, 2), ('App', '上海', 143457.78, 1)] ... (+5 rows)","WITH ch_city AS (
+                SELECT
+                    u.channel,
+                    COALESCE(u.city, '未知') AS city_name,
+                    ROUND(SUM(o.order_amount), 2) AS gmv
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                GROUP BY u.channel, COALESCE(u.city, '未知')
+            ),
+            ranked AS (
+                SELECT
+                    channel,
+                    city_name,
+                    gmv,
+                    ROW_NUMBER() OVER (PARTITION BY channel ORDER BY gmv DESC, city_name ASC) AS rn
+                FROM ch_city
+            )
+            SELECT channel, city_name, gmv, rn
+            FROM ranked
+            WHERE rn <= 2
+            ORDER BY channel ASC, rn ASC;","WITH city_gmv AS (
+    SELECT
+        u.channel,
+        COALESCE(u.city, '未知') AS city_name,
+        SUM(o.order_amount) AS gmv
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+    GROUP BY u.channel, COALESCE(u.city, '未知')
+),
+ranked AS (
+    SELECT
+        channel,
+        city_name,
+        ROUND(gmv, 2) AS gmv,
+        ROW_NUMBER() OVER (PARTITION BY channel ORDER BY gmv DESC) AS rn
+    FROM city_gmv
+)
+SELECT
+    channel,
+    city_name,
+    gmv,
+    rn AS rank_in_channel
+FROM ranked
+WHERE rn <= 2
+ORDER BY channel ASC, rn ASC;",,渠道+城市聚合后按渠道分区排名。
+Q25,Hard,窗口函数与排名,统计真实用户中，首笔有效订单金额大于500元的用户人数，以及这些用户上半年总GMV占全平台真实用户总GMV的比例（保留4位小数）。,用户首单时间 | 窗口函数排序,1,0,E3_过滤或关联边界错,,1,1,"[(246, 0.6406)]","[(246, None)]","WITH valid_orders AS (
+                SELECT
+                    o.user_id,
+                    o.order_id,
+                    o.order_amount,
+                    ROW_NUMBER() OVER (PARTITION BY o.user_id ORDER BY o.order_time ASC, o.order_id ASC) AS rn
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+            ),
+            high_first_users AS (
+                SELECT user_id
+                FROM valid_orders
+                WHERE rn = 1 AND order_amount > 500
+            )
+            SELECT
+                COUNT(DISTINCT CASE WHEN h.user_id IS NOT NULL THEN vo.user_id END) AS high_first_user_cnt,
+                ROUND(
+                    SUM(CASE WHEN h.user_id IS NOT NULL THEN vo.order_amount ELSE 0 END) * 1.0
+                    / SUM(vo.order_amount),
+                    4
+                ) AS gmv_share
+            FROM valid_orders vo
+            LEFT JOIN high_first_users h ON vo.user_id = h.user_id;","WITH valid_orders AS (
+    SELECT o.order_id, o.user_id, o.order_time, o.order_amount
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+),
+first_orders AS (
+    SELECT user_id, order_amount
+    FROM (
+        SELECT user_id, order_amount,
+               ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY order_time, order_id) AS rn
+        FROM valid_orders
+    )
+    WHERE rn = 1
+),
+target_users AS (
+    SELECT user_id FROM first_orders WHERE order_amount > 500
+),
+h1_gmv AS (
+    SELECT COALESCE(SUM(vo.order_amount), 0) AS gmv
+    FROM valid_orders vo
+    JOIN target_users tu ON vo.user_id = tu.user_id
+    WHERE vo.order_time >= '2024-01-01' AND vo.order_time < '2024-07-01'
+),
+total_gmv AS (
+    SELECT COALESCE(SUM(vo.order_amount), 0) AS gmv
+    FROM valid_orders vo
+    WHERE vo.order_time >= '2024-01-01' AND vo.order_time < '2024-07-01'
+)
+SELECT
+    (SELECT COUNT(*) FROM target_users) AS user_count,
+    ROUND(
+        (SELECT gmv FROM h1_gmv) * 1.0 / NULLIF((SELECT gmv FROM total_gmv), 0),
+        4
+    ) AS gmv_ratio;",E3_过滤或关联边界错,需按order_time ASC定位每个用户的首笔有效订单，再统计这部分用户的全部上半年GMV占比。
+Q26,Hard,窗口函数与排名,按真实用户上半年有效订单总GMV从高到低排序，统计消费额排名前10%（按总有效下单人数向上取整或NTILE/行号<=0.1*N：采用 rn <= CEIL/CAST 精准口径：row_number <= (total_buyers * 0.1)）的头部用户数及其贡献GMV占比（保留4位小数）。,头部20%帕累托分析 | NTILE/累计排名,1,0,E4_窗口或复合逻辑错,,1,1,"[(38, 0.3248)]","[(0, None)]","WITH user_gmv AS (
+                SELECT
+                    o.user_id,
+                    SUM(o.order_amount) AS total_gmv
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                GROUP BY o.user_id
+            ),
+            ranked AS (
+                SELECT
+                    user_id,
+                    total_gmv,
+                    ROW_NUMBER() OVER (ORDER BY total_gmv DESC, user_id ASC) AS rn,
+                    COUNT(*) OVER () AS total_buyers
+                FROM user_gmv
+            )
+            SELECT
+                SUM(CASE WHEN rn <= total_buyers * 0.1 THEN 1 ELSE 0 END) AS top10pct_user_cnt,
+                ROUND(
+                    SUM(CASE WHEN rn <= total_buyers * 0.1 THEN total_gmv ELSE 0 END) * 1.0
+                    / SUM(total_gmv),
+                    4
+                ) AS top10pct_gmv_share
+            FROM ranked;","WITH buyer_gmv AS (
+    SELECT
+        o.user_id,
+        SUM(o.order_amount) AS total_gmv
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2024-01-01'
+      AND o.order_time < '2024-07-01'
+    GROUP BY o.user_id
+),
+ranked AS (
+    SELECT
+        user_id,
+        total_gmv,
+        ROW_NUMBER() OVER (ORDER BY total_gmv DESC) AS rn,
+        COUNT(*) OVER () AS total_buyers
+    FROM buyer_gmv
+),
+top_users AS (
+    SELECT
+        user_id,
+        total_gmv
+    FROM ranked
+    WHERE rn <= CAST(total_buyers * 0.1 AS INTEGER)
+),
+totals AS (
+    SELECT SUM(total_gmv) AS all_gmv FROM buyer_gmv
+)
+SELECT
+    (SELECT COUNT(*) FROM top_users) AS top_user_count,
+    ROUND(
+        (SELECT SUM(total_gmv) FROM top_users) * 1.0 / (SELECT all_gmv FROM totals),
+        4
+    ) AS top_gmv_ratio",E4_窗口或复合逻辑错,检验窗口函数与帕累托集中度计算，注意剔除测试用户与无效订单。
+Q27,Hard,窗口函数与排名,找出2026年1至6月每个月商品明细销售额排名第1的类目，输出order_month、category和该月类目销售额（保留2位小数），按月份升序。,月度类目冠军 | 双层聚合窗口,1,1,PASS,,6,6,"[('2026-01', '数码', 90404.14), ('2026-02', '数码', 121243.84), ('2026-03', '数码', 110855.76)] ... (+3 rows)","[('2026-01', '数码', 90404.14), ('2026-02', '数码', 121243.84), ('2026-03', '数码', 110855.76)] ... (+3 rows)","WITH monthly_cat AS (
+                SELECT
+                    strftime('%Y-%m', o.order_time) AS order_month,
+                    p.category,
+                    ROUND(SUM(oi.quantity * oi.unit_price), 2) AS cat_sales
+                FROM order_items oi
+                JOIN orders o ON oi.order_id = o.order_id
+                JOIN users u ON o.user_id = u.user_id
+                JOIN products p ON oi.product_id = p.product_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                GROUP BY strftime('%Y-%m', o.order_time), p.category
+            ),
+            ranked AS (
+                SELECT
+                    order_month,
+                    category,
+                    cat_sales,
+                    ROW_NUMBER() OVER (PARTITION BY order_month ORDER BY cat_sales DESC, category ASC) AS rn
+                FROM monthly_cat
+            )
+            SELECT order_month, category, cat_sales
+            FROM ranked
+            WHERE rn = 1
+            ORDER BY order_month ASC;","WITH monthly_category_sales AS (
+    SELECT
+        strftime('%Y-%m', o.order_time) AS order_month,
+        p.category AS category,
+        SUM(oi.quantity * oi.unit_price) AS category_sales
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    JOIN order_items oi ON o.order_id = oi.order_id
+    JOIN products p ON oi.product_id = p.product_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-01-01'
+      AND o.order_time < '2026-07-01'
+    GROUP BY strftime('%Y-%m', o.order_time), p.category
+),
+ranked AS (
+    SELECT
+        order_month,
+        category,
+        category_sales,
+        ROW_NUMBER() OVER (PARTITION BY order_month ORDER BY category_sales DESC) AS rn
+    FROM monthly_category_sales
+)
+SELECT
+    order_month,
+    category,
+    ROUND(category_sales, 2) AS category_sales
+FROM ranked
+WHERE rn = 1
+ORDER BY order_month ASC;",,按月+类目先聚合明细销售额，再按月分区取第1名。
+Q28,Easy,留存复购与分层,计算2026年上半年真实用户的整体复购率（有效订单数>=2的用户数 / 有效订单数>=1的用户数，保留4位小数），同时输出复购用户数和总下单用户数。,复购率口径 | is_test过滤,1,1,PASS,,1,1,"[(333, 386, 0.8627)]","[(333, 386, 0.8627)]","WITH user_orders AS (
+                SELECT
+                    o.user_id,
+                    COUNT(o.order_id) AS order_cnt
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                GROUP BY o.user_id
+            )
+            SELECT
+                SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) AS repeat_buyer_cnt,
+                COUNT(user_id) AS total_buyer_cnt,
+                ROUND(
+                    SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) * 1.0 / COUNT(user_id),
+                    4
+                ) AS repurchase_rate
+            FROM user_orders;","WITH valid_orders AS (
+    SELECT o.user_id
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-01-01 00:00:00'
+      AND o.order_time < '2026-07-01 00:00:00'
+),
+user_order_cnt AS (
+    SELECT user_id, COUNT(*) AS cnt
+    FROM valid_orders
+    GROUP BY user_id
+)
+SELECT
+    SUM(CASE WHEN cnt >= 2 THEN 1 ELSE 0 END) AS repeat_users,
+    COUNT(*) AS total_users,
+    ROUND(SUM(CASE WHEN cnt >= 2 THEN 1 ELSE 0 END) * 1.0 / COUNT(*), 4) AS repeat_rate
+FROM user_order_cnt;",,复购率分母是有有效下单的去重用户数，而非全量注册用户数。
+Q29,Easy,留存复购与分层,按会员等级（member_level）统计真实注册用户的下单转化率（有有效订单的真实用户数 / 该等级总真实注册用户数，保留4位小数），按转化率降序。,注册转下单率 | LEFT JOIN去重,1,1,PASS,,3,3,"[('VIP', 0.8438), ('Normal', 0.7943), ('SVIP', 0.7105)]","[('VIP', 0.8438), ('Normal', 0.7943), ('SVIP', 0.7105)]","WITH active_buyers AS (
+                SELECT DISTINCT user_id
+                FROM orders
+                WHERE order_status IN ('paid', 'completed')
+            )
+            SELECT
+                u.member_level,
+                ROUND(COUNT(ab.user_id) * 1.0 / COUNT(u.user_id), 4) AS buy_conversion_rate
+            FROM users u
+            LEFT JOIN active_buyers ab ON u.user_id = ab.user_id
+            WHERE u.is_test = 0
+            GROUP BY u.member_level
+            ORDER BY buy_conversion_rate DESC;","SELECT
+    u.member_level,
+    ROUND(
+        COUNT(DISTINCT CASE WHEN o.user_id IS NOT NULL THEN u.user_id END) * 1.0
+        / COUNT(DISTINCT u.user_id),
+        4
+    ) AS conversion_rate
+FROM users u
+LEFT JOIN (
+    SELECT DISTINCT user_id
+    FROM orders
+    WHERE order_status IN ('paid', 'completed')
+) o ON u.user_id = o.user_id
+WHERE u.is_test = 0
+GROUP BY u.member_level
+ORDER BY conversion_rate DESC;",,分母是全量真实注册用户，必须以 users 为主表 LEFT JOIN 有效下单用户。
+Q30,Medium,留存复购与分层,按注册渠道（channel）统计真实用户的复购率（该渠道有效订单数>=2的用户数 / 该渠道有有效订单的用户数，保留4位小数），按复购率降序。,渠道复购率 | 双层聚合,1,1,PASS,,4,4,"[('Ads', 0.8889), ('App', 0.8696), ('MiniProgram', 0.8529)] ... (+1 rows)","[('Ads', 0.8889), ('App', 0.8696), ('MiniProgram', 0.8529)] ... (+1 rows)","WITH user_orders AS (
+                SELECT
+                    u.channel,
+                    o.user_id,
+                    COUNT(o.order_id) AS order_cnt
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                GROUP BY u.channel, o.user_id
+            )
+            SELECT
+                channel,
+                ROUND(SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) * 1.0 / COUNT(user_id), 4) AS repurchase_rate
+            FROM user_orders
+            GROUP BY channel
+            ORDER BY repurchase_rate DESC;","WITH valid_orders AS (
+    SELECT o.user_id, u.channel, COUNT(*) AS order_cnt
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+    GROUP BY o.user_id, u.channel
+)
+SELECT channel,
+       ROUND(SUM(CASE WHEN order_cnt >= 2 THEN 1 ELSE 0 END) * 1.0 / COUNT(*), 4) AS repurchase_rate
+FROM valid_orders
+GROUP BY channel
+ORDER BY repurchase_rate DESC;",,先按 channel+user_id 聚合出每人的有效单量，再按 channel 计算复购率。
+Q31,Medium,留存复购与分层,按真实用户上半年有效订单累计GMV将有下单的用户分为3档：高价值(>=3000元)、中价值(1000至3000元不含3000)、低价值(<1000元)，统计各档用户数和GMV总和（保留2位小数），按GMV降序。,用户消费分层 | CASE WHEN分箱,1,0,E2_业务口径偏差,,3,0,"[('高价值', 210, 1744711.6), ('中价值', 122, 221768.76), ('低价值', 54, 31564.57)]",[],"WITH user_gmv AS (
+                SELECT
+                    o.user_id,
+                    SUM(o.order_amount) AS user_total_gmv
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                GROUP BY o.user_id
+            )
+            SELECT
+                CASE
+                    WHEN user_total_gmv >= 3000 THEN '高价值'
+                    WHEN user_total_gmv >= 1000 THEN '中价值'
+                    ELSE '低价值'
+                END AS value_tier,
+                COUNT(user_id) AS user_cnt,
+                ROUND(SUM(user_total_gmv), 2) AS tier_gmv
+            FROM user_gmv
+            GROUP BY value_tier
+            ORDER BY tier_gmv DESC;","WITH user_gmv AS (
+    SELECT
+        o.user_id,
+        SUM(o.order_amount) AS gmv
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2024-01-01'
+      AND o.order_time < '2024-07-01'
+    GROUP BY o.user_id
+),
+tiered AS (
+    SELECT
+        user_id,
+        gmv,
+        CASE
+            WHEN gmv >= 3000 THEN '高价值'
+            WHEN gmv >= 1000 THEN '中价值'
+            ELSE '低价值'
+        END AS tier
+    FROM user_gmv
+)
+SELECT
+    tier,
+    COUNT(*) AS user_count,
+    ROUND(SUM(gmv), 2) AS total_gmv
+FROM tiered
+GROUP BY tier
+ORDER BY total_gmv DESC;",E2_业务口径偏差,必须先按用户聚合总GMV，再做CASE WHEN分层，不可按单笔订单金额分层。
+Q32,Hard,留存复购与分层,计算2026年1月有有效下单的真实用户，在2026年2月仍产生有效订单的次月留存人数和次月留存率（保留4位小数）。,次月留存率 | Cohort口径,1,1,PASS,,1,1,"[(64, 0.6154)]","[(64, 0.6154)]","WITH jan_buyers AS (
+                SELECT DISTINCT o.user_id
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                  AND strftime('%Y-%m', o.order_time) = '2026-01'
+            ),
+            feb_buyers AS (
+                SELECT DISTINCT o.user_id
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                  AND strftime('%Y-%m', o.order_time) = '2026-02'
+            )
+            SELECT
+                COUNT(f.user_id) AS feb_retained_cnt,
+                ROUND(COUNT(f.user_id) * 1.0 / COUNT(j.user_id), 4) AS m1_retention_rate
+            FROM jan_buyers j
+            LEFT JOIN feb_buyers f ON j.user_id = f.user_id;","WITH jan_users AS (
+    SELECT DISTINCT o.user_id
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-01-01'
+      AND o.order_time < '2026-02-01'
+),
+feb_users AS (
+    SELECT DISTINCT o.user_id
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-02-01'
+      AND o.order_time < '2026-03-01'
+)
+SELECT
+    COUNT(DISTINCT f.user_id) AS retained_users,
+    ROUND(COUNT(DISTINCT f.user_id) * 1.0 / COUNT(DISTINCT j.user_id), 4) AS retention_rate
+FROM jan_users j
+LEFT JOIN feb_users f ON j.user_id = f.user_id;",,1月活跃下单用户作为基数，LEFT JOIN 2月活跃下单用户计算次月留存。
+Q33,Hard,留存复购与分层,针对至少有2笔有效订单的真实用户，计算他们第1笔有效订单与第2笔有效订单之间的平均间隔天数（使用julianday精确相减，结果保留2位小数）。,首复购间隔天数 | julianday | ROW_NUMBER,1,1,PASS,,1,1,"[(24.81,)]","[(24.81,)]","WITH ranked_orders AS (
+                SELECT
+                    o.user_id,
+                    o.order_time,
+                    ROW_NUMBER() OVER (PARTITION BY o.user_id ORDER BY o.order_time ASC, o.order_id ASC) AS rn
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+            ),
+            first_second AS (
+                SELECT
+                    r1.user_id,
+                    julianday(r2.order_time) - julianday(r1.order_time) AS gap_days
+                FROM ranked_orders r1
+                JOIN ranked_orders r2
+                  ON r1.user_id = r2.user_id AND r1.rn = 1 AND r2.rn = 2
+            )
+            SELECT
+                ROUND(AVG(gap_days), 2) AS avg_gap_days
+            FROM first_second;","WITH valid_orders AS (
+    SELECT
+        o.order_id,
+        o.user_id,
+        o.order_time,
+        ROW_NUMBER() OVER (PARTITION BY o.user_id ORDER BY o.order_time, o.order_id) AS rn
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+),
+first_two AS (
+    SELECT
+        user_id,
+        MAX(CASE WHEN rn = 1 THEN order_time END) AS first_time,
+        MAX(CASE WHEN rn = 2 THEN order_time END) AS second_time
+    FROM valid_orders
+    WHERE rn <= 2
+    GROUP BY user_id
+    HAVING COUNT(*) = 2
+)
+SELECT ROUND(AVG(julianday(second_time) - julianday(first_time)), 2) AS avg_interval_days
+FROM first_two;",,需按 user_id 排序取 rn=1 和 rn=2 做自关联，计算第2单减第1单的天数均值。
+Q34,Hard,留存复购与分层,按月份（2026-01至2026-06）拆分真实用户的月度新客GMV（当月即为其上半年首笔有效订单所在月）与老客GMV（当月晚于其首单月），输出order_month、new_buyer_gmv、old_buyer_gmv（保留2位小数），按月份升序。,新老客拆分 | 首单月份判定,1,1,PASS,,6,6,"[('2026-01', 207841.85, 0.0), ('2026-02', 98063.99, 141513.83), ('2026-03', 56444.83, 199443.7)] ... (+3 rows)","[('2026-01', 207841.85, 0.0), ('2026-02', 98063.99, 141513.83), ('2026-03', 56444.83, 199443.7)] ... (+3 rows)","WITH valid_orders AS (
+                SELECT
+                    o.user_id,
+                    strftime('%Y-%m', o.order_time) AS order_month,
+                    o.order_amount
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+            ),
+            first_month AS (
+                SELECT user_id, MIN(order_month) AS first_order_month
+                FROM valid_orders
+                GROUP BY user_id
+            )
+            SELECT
+                vo.order_month,
+                ROUND(SUM(CASE WHEN vo.order_month = fm.first_order_month THEN vo.order_amount ELSE 0 END), 2) AS new_buyer_gmv,
+                ROUND(SUM(CASE WHEN vo.order_month > fm.first_order_month THEN vo.order_amount ELSE 0 END), 2) AS old_buyer_gmv
+            FROM valid_orders vo
+            JOIN first_month fm ON vo.user_id = fm.user_id
+            GROUP BY vo.order_month
+            ORDER BY vo.order_month ASC;","WITH valid_orders AS (
+    SELECT
+        o.order_id,
+        o.user_id,
+        o.order_time,
+        o.order_amount,
+        strftime('%Y-%m', o.order_time) AS order_month
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-01-01'
+      AND o.order_time < '2026-07-01'
+),
+first_month AS (
+    SELECT
+        user_id,
+        MIN(order_month) AS first_order_month
+    FROM valid_orders
+    GROUP BY user_id
+)
+SELECT
+    vo.order_month,
+    ROUND(SUM(CASE WHEN vo.order_month = fm.first_order_month THEN vo.order_amount ELSE 0 END), 2) AS new_buyer_gmv,
+    ROUND(SUM(CASE WHEN vo.order_month > fm.first_order_month THEN vo.order_amount ELSE 0 END), 2) AS old_buyer_gmv
+FROM valid_orders vo
+JOIN first_month fm ON vo.user_id = fm.user_id
+GROUP BY vo.order_month
+ORDER BY vo.order_month ASC;",,经典新老客拆解口径：先求每个用户的MIN(order_month)，再按月分新老客汇总。
+Q35,Hard,留存复购与分层,统计2026年上半年中，至少连续3个自然月均有有效订单的真实用户人数。,连续活跃月份 | LAG日期连续性,1,1,PASS,,1,1,"[(125,)]","[(125,)]","WITH user_months AS (
+                SELECT DISTINCT
+                    o.user_id,
+                    CAST(strftime('%m', o.order_time) AS INTEGER) AS m_num
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+            ),
+            grouped AS (
+                SELECT
+                    user_id,
+                    m_num - ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY m_num) AS grp
+                FROM user_months
+            ),
+            streaks AS (
+                SELECT user_id, grp, COUNT(*) AS consecutive_months
+                FROM grouped
+                GROUP BY user_id, grp
+            )
+            SELECT COUNT(DISTINCT user_id) AS streak_3m_user_cnt
+            FROM streaks
+            WHERE consecutive_months >= 3;","WITH monthly_active AS (
+    SELECT DISTINCT
+        o.user_id,
+        CAST(strftime('%m', o.order_time) AS INTEGER) AS m_num
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-01-01'
+      AND o.order_time < '2026-07-01'
+),
+grouped AS (
+    SELECT
+        user_id,
+        m_num,
+        m_num - ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY m_num) AS grp
+    FROM monthly_active
+),
+streaks AS (
+    SELECT
+        user_id,
+        grp,
+        COUNT(*) AS streak_len
+    FROM grouped
+    GROUP BY user_id, grp
+)
+SELECT COUNT(DISTINCT user_id) AS user_count
+FROM streaks
+WHERE streak_len >= 3;",,经典连续登录/连续下单题：必须先按 user_id + month 去重，再用 month - ROW_NUMBER() 分组求连续段长度。
+Q36,Hard,留存复购与分层,针对2026年1至5月每个首单月（用户上半年首次有效下单所在月份）的新客，统计各首单月的新客人数及次月留存率（在首单月+1个月有有效下单的新客占比，保留4位小数），按首单月升序。,首月获客Cohort留存矩阵 | 多月留存,1,0,E3_过滤或关联边界错,,5,5,"[('2026-01', 104, 0.6154), ('2026-02', 62, 0.4032), ('2026-03', 47, 0.383)] ... (+2 rows)","[('2026-01', 104, 0.6154), ('2026-02', 62, 0.4032), ('2026-03', 47, 0.383)] ... (+2 rows)","WITH user_months AS (
+                SELECT DISTINCT
+                    o.user_id,
+                    CAST(strftime('%m', o.order_time) AS INTEGER) AS m_num,
+                    strftime('%Y-%m', o.order_time) AS ym
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+            ),
+            cohort AS (
+                SELECT user_id, MIN(m_num) AS first_m, MIN(ym) AS first_ym
+                FROM user_months
+                GROUP BY user_id
+                HAVING MIN(m_num) BETWEEN 1 AND 5
+            )
+            SELECT
+                c.first_ym AS cohort_month,
+                COUNT(c.user_id) AS new_user_cnt,
+                ROUND(COUNT(um.user_id) * 1.0 / COUNT(c.user_id), 4) AS next_month_retention
+            FROM cohort c
+            LEFT JOIN user_months um
+              ON c.user_id = um.user_id AND um.m_num = c.first_m + 1
+            GROUP BY c.first_ym
+            ORDER BY c.first_ym ASC;","WITH valid_orders AS (
+    SELECT o.user_id, o.order_id, o.order_time
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-01-01'
+      AND o.order_time < '2026-06-01'
+),
+first_order AS (
+    SELECT user_id, MIN(order_time) AS first_time
+    FROM valid_orders
+    GROUP BY user_id
+),
+first_month AS (
+    SELECT user_id, strftime('%Y-%m', first_time) AS fm
+    FROM first_order
+),
+user_months AS (
+    SELECT DISTINCT user_id, strftime('%Y-%m', order_time) AS m
+    FROM valid_orders
+),
+retained AS (
+    SELECT fm.user_id, fm.fm,
+           CASE WHEN EXISTS (
+               SELECT 1 FROM user_months um
+               WHERE um.user_id = fm.user_id
+                 AND um.m = strftime('%Y-%m', date(fm.fm || '-01', '+1 month'))
+           ) THEN 1 ELSE 0 END AS is_retained
+    FROM first_month fm
+)
+SELECT fm AS first_month,
+       COUNT(*) AS new_user_count,
+       ROUND(SUM(is_retained) * 1.0 / COUNT(*), 4) AS next_month_retention_rate
+FROM retained
+GROUP BY fm
+ORDER BY fm ASC;",E3_过滤或关联边界错,Cohort次月留存：以首单月新客为分母，匹配 m_num = first_m + 1 的活跃记录。
+Q37,Easy,边界条件与复合分析,按退款原因（refund_reason）统计真实用户已通过（approved）退款的笔数、退款总金额（保留2位小数）及金额占比（保留4位小数），按退款金额降序。,退款原因占比 | 有效退款口径,1,1,PASS,,5,5,"[('尺码不符', 52, 37759.02, 0.2831), ('物流慢', 54, 32817.14, 0.246), ('拍错/多拍', 47, 26441.95, 0.1982)] ... (+2 rows)","[('尺码不符', 52, 37759.02, 0.2831), ('物流慢', 54, 32817.14, 0.246), ('拍错/多拍', 47, 26441.95, 0.1982)] ... (+2 rows)","WITH reason_agg AS (
+                SELECT
+                    r.refund_reason,
+                    COUNT(r.refund_id) AS refund_cnt,
+                    ROUND(SUM(r.refund_amount), 2) AS refund_amt
+                FROM refunds r
+                JOIN orders o ON r.order_id = o.order_id
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                  AND r.refund_status = 'approved'
+                GROUP BY r.refund_reason
+            )
+            SELECT
+                refund_reason,
+                refund_cnt,
+                refund_amt,
+                ROUND(refund_amt * 1.0 / SUM(refund_amt) OVER (), 4) AS amt_share
+            FROM reason_agg
+            ORDER BY refund_amt DESC;","SELECT
+    COALESCE(r.refund_reason, '未知') AS refund_reason,
+    COUNT(r.refund_id) AS refund_count,
+    ROUND(SUM(r.refund_amount), 2) AS total_refund_amount,
+    ROUND(SUM(r.refund_amount) * 1.0 / (SELECT SUM(r2.refund_amount) FROM refunds r2 JOIN orders o2 ON r2.order_id = o2.order_id JOIN users u2 ON o2.user_id = u2.user_id WHERE r2.refund_status = 'approved' AND u2.is_test = 0), 4) AS amount_ratio
+FROM refunds r
+JOIN orders o ON r.order_id = o.order_id
+JOIN users u ON o.user_id = u.user_id
+WHERE r.refund_status = 'approved'
+  AND u.is_test = 0
+GROUP BY COALESCE(r.refund_reason, '未知')
+ORDER BY total_refund_amount DESC;",,需限定真实用户、有效订单及approved退款。
+Q38,Easy,边界条件与复合分析,统计已下架商品（is_active=0）在2026年上半年真实用户有效订单中的总销售件数和明细销售额（保留2位小数）。,下架商品历史销量 | is_active过滤,1,1,PASS,,1,1,"[(485, 190805.4)]","[(485, 190805.4)]","SELECT
+                SUM(oi.quantity) AS offshelf_qty,
+                ROUND(SUM(oi.quantity * oi.unit_price), 2) AS offshelf_sales
+            FROM order_items oi
+            JOIN orders o ON oi.order_id = o.order_id
+            JOIN users u ON o.user_id = u.user_id
+            JOIN products p ON oi.product_id = p.product_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+              AND p.is_active = 0;","SELECT
+    SUM(oi.quantity) AS total_quantity,
+    ROUND(SUM(oi.quantity * oi.unit_price), 2) AS total_sales_amount
+FROM order_items oi
+JOIN orders o ON oi.order_id = o.order_id
+JOIN users u ON o.user_id = u.user_id
+JOIN products p ON oi.product_id = p.product_id
+WHERE p.is_active = 0
+  AND u.is_test = 0
+  AND o.order_status IN ('paid', 'completed')
+  AND o.order_time >= '2026-01-01 00:00:00'
+  AND o.order_time < '2026-07-01 00:00:00';",,审题要点：筛选 is_active=0 且剔除测试用户和无效订单。
+Q39,Easy,边界条件与复合分析,统计2026年上半年真实用户有效订单的平均每单商品总件数和平均每单包含的不同商品类目数（均保留2位小数）。,单均件数 | 单均品类数,1,1,PASS,,1,1,"[(2.56, 1.67)]","[(2.56, 1.67)]","WITH order_stats AS (
+                SELECT
+                    o.order_id,
+                    SUM(oi.quantity) AS item_qty,
+                    COUNT(DISTINCT p.category) AS distinct_cat_cnt
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                JOIN order_items oi ON o.order_id = oi.order_id
+                JOIN products p ON oi.product_id = p.product_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                GROUP BY o.order_id
+            )
+            SELECT
+                ROUND(AVG(item_qty), 2) AS avg_qty_per_order,
+                ROUND(AVG(distinct_cat_cnt), 2) AS avg_cat_per_order
+            FROM order_stats;","WITH valid_orders AS (
+    SELECT o.order_id
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-01-01'
+      AND o.order_time < '2026-07-01'
+),
+order_stats AS (
+    SELECT
+        oi.order_id,
+        SUM(oi.quantity) AS total_qty,
+        COUNT(DISTINCT p.category) AS category_cnt
+    FROM order_items oi
+    JOIN products p ON oi.product_id = p.product_id
+    JOIN valid_orders vo ON oi.order_id = vo.order_id
+    GROUP BY oi.order_id
+)
+SELECT
+    ROUND(AVG(total_qty * 1.0), 2) AS avg_items_per_order,
+    ROUND(AVG(category_cnt * 1.0), 2) AS avg_categories_per_order
+FROM order_stats;",,先按order_id汇总每单件数和去重类目数，再对外求AVG。
+Q40,Medium,边界条件与复合分析,统计2026年上半年同时购买过“数码”和“美妆”两个类目商品（基于真实用户有效订单）的去重用户数。,跨类目复购 | HAVING集合交集,1,1,PASS,,1,1,"[(213,)]","[(213,)]","SELECT COUNT(*) AS cross_cat_user_cnt
+            FROM (
+                SELECT o.user_id
+                FROM orders o
+                JOIN users u ON o.user_id = u.user_id
+                JOIN order_items oi ON o.order_id = oi.order_id
+                JOIN products p ON oi.product_id = p.product_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                  AND p.category IN ('数码', '美妆')
+                GROUP BY o.user_id
+                HAVING COUNT(DISTINCT p.category) = 2
+            );","WITH valid_orders AS (
+    SELECT o.order_id, o.user_id
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+      AND o.order_time >= '2026-01-01 00:00:00'
+      AND o.order_time < '2026-07-01 00:00:00'
+),
+user_categories AS (
+    SELECT DISTINCT vo.user_id, p.category
+    FROM valid_orders vo
+    JOIN order_items oi ON vo.order_id = oi.order_id
+    JOIN products p ON oi.product_id = p.product_id
+    WHERE p.category IN ('数码', '美妆')
+)
+SELECT COUNT(*) AS user_count
+FROM (
+    SELECT user_id
+    FROM user_categories
+    GROUP BY user_id
+    HAVING COUNT(DISTINCT category) = 2
+) t;",,必须用 HAVING COUNT(DISTINCT p.category) = 2，常见错误写成 p.category='数码' AND p.category='美妆'(永假)。
+Q41,Medium,边界条件与复合分析,统计真实用户有效订单中，发生过2次及以上已通过（approved）退款记录的订单数量，以及这些订单的已通过退款总金额（保留2位小数）。,多次退款订单识别 | HAVING计数,1,1,PASS,,1,1,"[(33, 13645.23)]","[(33, 13645.23)]","WITH multi_ref_orders AS (
+                SELECT
+                    r.order_id,
+                    COUNT(r.refund_id) AS approved_cnt,
+                    SUM(r.refund_amount) AS order_ref_amt
+                FROM refunds r
+                JOIN orders o ON r.order_id = o.order_id
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                  AND r.refund_status = 'approved'
+                GROUP BY r.order_id
+                HAVING COUNT(r.refund_id) >= 2
+            )
+            SELECT
+                COUNT(order_id) AS multi_refund_order_cnt,
+                ROUND(SUM(order_ref_amt), 2) AS total_refund_amt
+            FROM multi_ref_orders;","WITH approved_refund_agg AS (
+    SELECT
+        order_id,
+        COUNT(*) AS refund_cnt,
+        SUM(refund_amount) AS total_refund_amount
+    FROM refunds
+    WHERE refund_status = 'approved'
+    GROUP BY order_id
+    HAVING COUNT(*) >= 2
+)
+SELECT
+    COUNT(*) AS order_count,
+    ROUND(COALESCE(SUM(ara.total_refund_amount), 0), 2) AS total_refund_amount
+FROM approved_refund_agg ara
+JOIN orders o ON o.order_id = ara.order_id
+JOIN users u ON u.user_id = o.user_id
+WHERE u.is_test = 0
+  AND o.order_status IN ('paid', 'completed');",,需按 order_id 聚合 approved 退款次数 >= 2。
+Q42,Medium,边界条件与复合分析,针对存在已通过退款的真实用户有效订单，按单笔订单累计已通过退款金额与订单实付金额（order_amount）对比，分别统计“全额退款”（累计退款>=order_amount-0.01）和“部分退款”的订单数，输出refund_type和order_cnt。,全额退款vs部分退款 | 浮点精度容差,1,1,PASS,,2,2,"[('全额退款', 108), ('部分退款', 96)]","[('全额退款', 108), ('部分退款', 96)]","WITH order_ref AS (
+                SELECT
+                    o.order_id,
+                    o.order_amount,
+                    SUM(r.refund_amount) AS total_approved_ref
+                FROM refunds r
+                JOIN orders o ON r.order_id = o.order_id
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+                  AND r.refund_status = 'approved'
+                GROUP BY o.order_id, o.order_amount
+            )
+            SELECT
+                CASE
+                    WHEN total_approved_ref >= order_amount - 0.01 THEN '全额退款'
+                    ELSE '部分退款'
+                END AS refund_type,
+                COUNT(order_id) AS order_cnt
+            FROM order_ref
+            GROUP BY refund_type
+            ORDER BY order_cnt DESC;","WITH approved_refund AS (
+    SELECT
+        order_id,
+        SUM(refund_amount) AS total_refund
+    FROM refunds
+    WHERE refund_status = 'approved'
+    GROUP BY order_id
+)
+SELECT
+    CASE
+        WHEN ar.total_refund >= o.order_amount - 0.01 THEN '全额退款'
+        ELSE '部分退款'
+    END AS refund_type,
+    COUNT(DISTINCT o.order_id) AS order_cnt
+FROM orders o
+JOIN users u ON o.user_id = u.user_id
+JOIN approved_refund ar ON o.order_id = ar.order_id
+WHERE u.is_test = 0
+  AND o.order_status IN ('paid', 'completed')
+GROUP BY refund_type;",,必须先按order_id汇总该订单的多笔部分退款，再与order_amount对比。
+Q43,Medium,边界条件与复合分析,对比真实用户有效订单中“使用优惠券”与“未使用优惠券”两类订单的订单数、客单价（保留2位小数）及订单退款率（有approved退款的去重订单数 / 该类有效订单数，保留4位小数）。,用券vs不用券对比 | NULL分组,1,0,E3_过滤或关联边界错,,2,2,"[('使用优惠券', 705, 942.78, 0.0922), ('未使用优惠券', 1327, 1004.81, 0.1047)]","[('unused', 1327, 1004.81, 0.1047), ('used', 705, 942.78, 0.0922)]","WITH refunded_orders AS (
+                SELECT DISTINCT order_id
+                FROM refunds
+                WHERE refund_status = 'approved'
+            )
+            SELECT
+                CASE WHEN o.coupon_code IS NOT NULL THEN '使用优惠券' ELSE '未使用优惠券' END AS coupon_flag,
+                COUNT(o.order_id) AS order_cnt,
+                ROUND(AVG(o.order_amount), 2) AS aov,
+                ROUND(COUNT(ro.order_id) * 1.0 / COUNT(o.order_id), 4) AS order_refund_rate
+            FROM orders o
+            JOIN users u ON o.user_id = u.user_id
+            LEFT JOIN refunded_orders ro ON o.order_id = ro.order_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+            GROUP BY coupon_flag
+            ORDER BY coupon_flag;","WITH valid_orders AS (
+    SELECT
+        o.order_id,
+        o.order_amount,
+        CASE WHEN o.coupon_code IS NOT NULL AND o.coupon_code <> '' THEN 'used' ELSE 'unused' END AS coupon_flag
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+),
+refund_orders AS (
+    SELECT DISTINCT order_id
+    FROM refunds
+    WHERE refund_status = 'approved'
+)
+SELECT
+    v.coupon_flag,
+    COUNT(*) AS order_cnt,
+    ROUND(SUM(v.order_amount) * 1.0 / COUNT(*), 2) AS aov,
+    ROUND(COUNT(r.order_id) * 1.0 / COUNT(*), 4) AS refund_rate
+FROM valid_orders v
+LEFT JOIN refund_orders r ON v.order_id = r.order_id
+GROUP BY v.coupon_flag;",E3_过滤或关联边界错,refunded_orders必须先按order_id去重，否则一单2次退款会抬高订单数和退款率。
+Q44,Hard,边界条件与复合分析,按退款状态（refund_status）统计真实用户有效订单的退款记录数，以及退款申请时间距离下单时间的平均间隔天数（julianday相减，保留2位小数），按记录数降序。,退款响应时效 | julianday | 中位数/分场景均值,1,1,PASS,,3,3,"[('approved', 237, 5.44), ('rejected', 47, 5.48), ('processing', 29, 6.23)]","[('approved', 237, 5.44), ('rejected', 47, 5.48), ('processing', 29, 6.23)]","SELECT
+                r.refund_status,
+                COUNT(r.refund_id) AS refund_cnt,
+                ROUND(AVG(julianday(r.refund_time) - julianday(o.order_time)), 2) AS avg_days_after_order
+            FROM refunds r
+            JOIN orders o ON r.order_id = o.order_id
+            JOIN users u ON o.user_id = u.user_id
+            WHERE u.is_test = 0
+              AND o.order_status IN ('paid', 'completed')
+            GROUP BY r.refund_status
+            ORDER BY refund_cnt DESC;","SELECT
+    r.refund_status,
+    COUNT(*) AS refund_count,
+    ROUND(AVG(julianday(r.refund_time) - julianday(o.order_time)), 2) AS avg_days
+FROM refunds r
+JOIN orders o ON r.order_id = o.order_id
+JOIN users u ON o.user_id = u.user_id
+WHERE u.is_test = 0
+  AND o.order_status IN ('paid', 'completed')
+GROUP BY r.refund_status
+ORDER BY refund_count DESC;",,审题要点：本题要求按所有refund_status分组，不可强行过滤只看approved。
+Q45,Hard,边界条件与复合分析,按商品类目统计真实用户有效订单的“含该类目订单退款率”（包含该类目商品且发生过approved退款的去重订单数 / 包含该类目商品的去重有效订单数，保留4位小数），按退款率降序。,类目订单退款率 | 多表去重防膨胀,1,1,PASS,,5,5,"[('食品', 0.1178), ('美妆', 0.1094), ('家居', 0.0988)] ... (+2 rows)","[('食品', 696, 82, 0.1178), ('美妆', 667, 73, 0.1094), ('家居', 688, 68, 0.0988)] ... (+2 rows)","WITH cat_orders AS (
+                SELECT DISTINCT
+                    p.category,
+                    o.order_id
+                FROM order_items oi
+                JOIN products p ON oi.product_id = p.product_id
+                JOIN orders o ON oi.order_id = o.order_id
+                JOIN users u ON o.user_id = u.user_id
+                WHERE u.is_test = 0
+                  AND o.order_status IN ('paid', 'completed')
+            ),
+            approved_ref_orders AS (
+                SELECT DISTINCT order_id
+                FROM refunds
+                WHERE refund_status = 'approved'
+            )
+            SELECT
+                co.category,
+                ROUND(COUNT(ar.order_id) * 1.0 / COUNT(co.order_id), 4) AS cat_order_refund_rate
+            FROM cat_orders co
+            LEFT JOIN approved_ref_orders ar ON co.order_id = ar.order_id
+            GROUP BY co.category
+            ORDER BY cat_order_refund_rate DESC;","WITH valid_orders AS (
+    SELECT o.order_id
+    FROM orders o
+    JOIN users u ON o.user_id = u.user_id
+    WHERE u.is_test = 0
+      AND o.order_status IN ('paid', 'completed')
+),
+category_orders AS (
+    SELECT DISTINCT p.category, oi.order_id
+    FROM order_items oi
+    JOIN products p ON oi.product_id = p.product_id
+    JOIN valid_orders vo ON oi.order_id = vo.order_id
+),
+approved_refund_orders AS (
+    SELECT DISTINCT order_id
+    FROM refunds
+    WHERE refund_status = 'approved'
+)
+SELECT
+    co.category,
+    COUNT(DISTINCT co.order_id) AS total_orders,
+    COUNT(DISTINCT CASE WHEN ar.order_id IS NOT NULL THEN co.order_id END) AS refund_orders,
+    ROUND(
+        COUNT(DISTINCT CASE WHEN ar.order_id IS NOT NULL THEN co.order_id END) * 1.0
+        / COUNT(DISTINCT co.order_id),
+        4
+    ) AS refund_rate
+FROM category_orders co
+LEFT JOIN approved_refund_orders ar ON co.order_id = ar.order_id
+GROUP BY co.category
+ORDER BY refund_rate DESC;",,"经典双边去重题：一单可能含同品类多件商品且可能有多笔退款，必须双边先去重到 (category, order_id) 和 (order_id)。"

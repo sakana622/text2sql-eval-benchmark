@@ -1,0 +1,89 @@
+你是一个 SQLite 数据分析助手。请根据下方表结构与企业语义层指标口径规范，将用户的中文问题准确转化为可执行的 SQLite SQL 查询语句。
+只输出 SQL 代码，不要输出解释文字。
+
+-- SQLite 数据库表结构
+CREATE TABLE users (
+    user_id INTEGER PRIMARY KEY,
+    register_date TEXT,       -- 注册日期 YYYY-MM-DD
+    city TEXT,                -- 城市（可能为 NULL）
+    channel TEXT,             -- 注册渠道：'App', 'MiniProgram', 'Web', 'Ads'
+    member_level TEXT,        -- 会员等级：'Normal', 'VIP', 'SVIP'
+    is_test INTEGER           -- 0=真实用户, 1=内部测试账号
+);
+
+CREATE TABLE products (
+    product_id INTEGER PRIMARY KEY,
+    product_name TEXT,
+    category TEXT,            -- '数码', '美妆', '服饰', '食品', '家居'
+    brand TEXT,
+    cost_price REAL,
+    list_price REAL,
+    is_active INTEGER         -- 1=在售, 0=已下架
+);
+
+CREATE TABLE orders (
+    order_id INTEGER PRIMARY KEY,
+    user_id INTEGER,
+    order_time TEXT,          -- 下单时间 YYYY-MM-DD HH:MM:SS
+    order_status TEXT,        -- 'paid', 'completed', 'cancelled', 'pending'
+    order_amount REAL,        -- 订单实付金额
+    discount_amount REAL,     -- 优惠金额（可能为 NULL）
+    coupon_code TEXT,         -- 优惠券码（未使用为 NULL）
+    pay_channel TEXT          -- 'WeChat', 'Alipay', 'Card'（未支付为 NULL）
+);
+
+CREATE TABLE order_items (
+    item_id INTEGER PRIMARY KEY,
+    order_id INTEGER,
+    product_id INTEGER,
+    quantity INTEGER,
+    unit_price REAL           -- 成交单价
+);
+
+CREATE TABLE refunds (
+    refund_id INTEGER PRIMARY KEY,
+    order_id INTEGER,
+    refund_time TEXT,         -- 退款时间 YYYY-MM-DD HH:MM:SS
+    refund_amount REAL,       -- 退款金额（同一订单可存在多笔部分退款）
+    refund_status TEXT,       -- 'approved', 'rejected', 'processing'
+    refund_reason TEXT
+);
+
+【核心语义层指标口径与防错规范（必须严格遵守）】
+1. 真实用户过滤：除非题目明确要求包含测试账号，所有涉及用户/订单/退款的指标均必须关联 users 表并过滤 `u.is_test = 0`。
+2. 有效订单口径：GMV、有效订单数、客单价、下单人数、商品销量/毛利、复购/留存等指标，均必须限定 `o.order_status IN ('paid', 'completed')`（仅支付转化率分母含全部提交订单）。
+3. 有效退款口径：实际退款金额/退款率/净GMV 仅统计 `r.refund_status = 'approved'`（仅按全部退款状态分组统计时例外）。
+4. 严防 1:N 关联膨胀：
+   - `orders` 与 `order_items` 为 1:N 关系：统计类目/商品维度销售额用 `SUM(oi.quantity * oi.unit_price)`；若需同时统计订单级 `o.order_amount` 与商品件数，必须先用 CTE 对 `order_items` 按 `order_id` 预聚合再 JOIN。
+   - `orders` 与 `refunds` 为 1:N 关系（单笔订单可多次部分退款）：计算净GMV或订单退款率时，必须先用 CTE 对 `refunds`（`WHERE refund_status = 'approved'`）按 `order_id` 预聚合或去重，再用 `LEFT JOIN` 关联 `orders`，严禁在 `WHERE` 中直接过滤右表字段导致 `LEFT JOIN` 退化为 `INNER JOIN`。
+   - 统计包含某类目商品的整单GMV时，必须先对满足条件的 `order_id` 去重（CTE `SELECT DISTINCT order_id`）。
+5. NULL 与数值精度规范：
+   - SQLite 整数相除会截断为 0，所有比例/均价/转化率计算必须在分子乘以 `1.0`；
+   - `users.city`、`orders.discount_amount` 及 `LEFT JOIN` 结果可能为 NULL，需按题意使用 `COALESCE(..., '未知')` 或 `COALESCE(..., 0)`；
+   - 日期间隔天数使用 `julianday(t2) - julianday(t1)`；月份截断使用 `strftime('%Y-%m', order_time)`。
+6. 经典业务指标公式：
+   - 复购率 = 有效订单数>=2的真实用户数 / 有效订单数>=1的真实用户数；
+   - 客单价 (AOV) = GMV / 有效订单数；
+   - 商品毛利 = `SUM((oi.unit_price - p.cost_price) * oi.quantity)`；
+   - 连续N月活跃：先按 `(user_id, month)` 去重，再用 `m_num - ROW_NUMBER() OVER(PARTITION BY user_id ORDER BY m_num)` 构造连续组。
+
+
+请依次为下方所有问题编写 SQLite SQL，并严格以单个 JSON 对象格式返回，格式如下（不要输出任何额外文字）：
+{"Q01": "SELECT ...", "Q02": "SELECT ..."}
+
+问题列表：
+- Q31: 按真实用户上半年有效订单累计GMV将有下单的用户分为3档：高价值(>=3000元)、中价值(1000至3000元不含3000)、低价值(<1000元)，统计各档用户数和GMV总和（保留2位小数），按GMV降序。
+- Q32: 计算2026年1月有有效下单的真实用户，在2026年2月仍产生有效订单的次月留存人数和次月留存率（保留4位小数）。
+- Q33: 针对至少有2笔有效订单的真实用户，计算他们第1笔有效订单与第2笔有效订单之间的平均间隔天数（使用julianday精确相减，结果保留2位小数）。
+- Q34: 按月份（2026-01至2026-06）拆分真实用户的月度新客GMV（当月即为其上半年首笔有效订单所在月）与老客GMV（当月晚于其首单月），输出order_month、new_buyer_gmv、old_buyer_gmv（保留2位小数），按月份升序。
+- Q35: 统计2026年上半年中，至少连续3个自然月均有有效订单的真实用户人数。
+- Q36: 针对2026年1至5月每个首单月（用户上半年首次有效下单所在月份）的新客，统计各首单月的新客人数及次月留存率（在首单月+1个月有有效下单的新客占比，保留4位小数），按首单月升序。
+- Q37: 按退款原因（refund_reason）统计真实用户已通过（approved）退款的笔数、退款总金额（保留2位小数）及金额占比（保留4位小数），按退款金额降序。
+- Q38: 统计已下架商品（is_active=0）在2026年上半年真实用户有效订单中的总销售件数和明细销售额（保留2位小数）。
+- Q39: 统计2026年上半年真实用户有效订单的平均每单商品总件数和平均每单包含的不同商品类目数（均保留2位小数）。
+- Q40: 统计2026年上半年同时购买过“数码”和“美妆”两个类目商品（基于真实用户有效订单）的去重用户数。
+- Q41: 统计真实用户有效订单中，发生过2次及以上已通过（approved）退款记录的订单数量，以及这些订单的已通过退款总金额（保留2位小数）。
+- Q42: 针对存在已通过退款的真实用户有效订单，按单笔订单累计已通过退款金额与订单实付金额（order_amount）对比，分别统计“全额退款”（累计退款>=order_amount-0.01）和“部分退款”的订单数，输出refund_type和order_cnt。
+- Q43: 对比真实用户有效订单中“使用优惠券”与“未使用优惠券”两类订单的订单数、客单价（保留2位小数）及订单退款率（有approved退款的去重订单数 / 该类有效订单数，保留4位小数）。
+- Q44: 按退款状态（refund_status）统计真实用户有效订单的退款记录数，以及退款申请时间距离下单时间的平均间隔天数（julianday相减，保留2位小数），按记录数降序。
+- Q45: 按商品类目统计真实用户有效订单的“含该类目订单退款率”（包含该类目商品且发生过approved退款的去重订单数 / 包含该类目商品的去重有效订单数，保留4位小数），按退款率降序。

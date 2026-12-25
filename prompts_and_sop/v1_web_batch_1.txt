@@ -1,0 +1,71 @@
+你是一个 SQLite 数据分析助手。请根据下方表结构，将用户的中文问题准确转化为可执行的 SQLite SQL 查询语句。
+只输出 SQL 代码，不要输出解释文字。
+
+-- SQLite 数据库表结构
+CREATE TABLE users (
+    user_id INTEGER PRIMARY KEY,
+    register_date TEXT,       -- 注册日期 YYYY-MM-DD
+    city TEXT,                -- 城市（可能为 NULL）
+    channel TEXT,             -- 注册渠道：'App', 'MiniProgram', 'Web', 'Ads'
+    member_level TEXT,        -- 会员等级：'Normal', 'VIP', 'SVIP'
+    is_test INTEGER           -- 0=真实用户, 1=内部测试账号
+);
+
+CREATE TABLE products (
+    product_id INTEGER PRIMARY KEY,
+    product_name TEXT,
+    category TEXT,            -- '数码', '美妆', '服饰', '食品', '家居'
+    brand TEXT,
+    cost_price REAL,
+    list_price REAL,
+    is_active INTEGER         -- 1=在售, 0=已下架
+);
+
+CREATE TABLE orders (
+    order_id INTEGER PRIMARY KEY,
+    user_id INTEGER,
+    order_time TEXT,          -- 下单时间 YYYY-MM-DD HH:MM:SS
+    order_status TEXT,        -- 'paid', 'completed', 'cancelled', 'pending'
+    order_amount REAL,        -- 订单实付金额
+    discount_amount REAL,     -- 优惠金额（可能为 NULL）
+    coupon_code TEXT,         -- 优惠券码（未使用为 NULL）
+    pay_channel TEXT          -- 'WeChat', 'Alipay', 'Card'（未支付为 NULL）
+);
+
+CREATE TABLE order_items (
+    item_id INTEGER PRIMARY KEY,
+    order_id INTEGER,
+    product_id INTEGER,
+    quantity INTEGER,
+    unit_price REAL           -- 成交单价
+);
+
+CREATE TABLE refunds (
+    refund_id INTEGER PRIMARY KEY,
+    order_id INTEGER,
+    refund_time TEXT,         -- 退款时间 YYYY-MM-DD HH:MM:SS
+    refund_amount REAL,       -- 退款金额（同一订单可存在多笔部分退款）
+    refund_status TEXT,       -- 'approved', 'rejected', 'processing'
+    refund_reason TEXT
+);
+
+
+请依次为下方所有问题编写 SQLite SQL，并严格以单个 JSON 对象格式返回，格式如下（不要输出任何额外文字）：
+{"Q01": "SELECT ...", "Q02": "SELECT ..."}
+
+问题列表：
+- Q01: 统计2026年上半年（1月至6月）平台真实用户的有效订单总数和总GMV（保留2位小数）。
+- Q02: 按城市统计真实注册用户数，若城市为空则归类为“未知”，按用户数降序排列。
+- Q03: 按月份（YYYY-MM）统计2026年1至6月真实用户的月度GMV和有效下单人数，按月份升序输出。
+- Q04: 统计各支付渠道在真实用户有效订单中的订单数、GMV及客单价（均保留2位小数），按GMV降序排列。
+- Q05: 统计真实用户有效订单的总优惠金额（NULL按0计）以及使用优惠券的订单占比（小数保留4位）。
+- Q06: 统计真实用户已通过（approved）退款的退款记录数、涉及退款订单数（去重）及总退款金额（保留2位小数）。
+- Q07: 统计不同会员等级（member_level）真实用户的有效订单GMV和人均消费额（按有有效下单的去重用户数算，保留2位小数），按GMV降序。
+- Q08: 按注册渠道（channel）统计真实用户所有订单的支付转化率（有效订单数 / 总提交订单数，保留4位小数），按转化率降序。
+- Q09: 统计每种优惠券（仅限已使用优惠券的真实用户有效订单）的使用次数、带动GMV及平均每单优惠金额（保留2位小数），按带动GMV降序。
+- Q10: 按商品类目（category）统计真实用户有效订单的商品销售总件数和商品明细销售额（SUM(quantity * unit_price)，保留2位小数），按明细销售额降序。
+- Q11: 按商品类目统计真实用户有效订单的商品总毛利（SUM((unit_price - cost_price) * quantity)）和毛利率（总毛利 / 商品明细销售额，保留4位小数），按总毛利降序。
+- Q12: 统计真实用户有效订单中，各城市（NULL归为“未知”）的GMV（基于orders.order_amount）以及销售商品总件数（基于order_items.quantity），按GMV降序。
+- Q13: 计算2026年上半年真实用户的总GMV、已通过退款总额及净GMV（总GMV - 已通过退款总额，均保留2位小数）。
+- Q14: 统计各注册渠道中，注册至今从未产生过任何有效订单（paid/completed）的真实用户人数，按人数降序排列。
+- Q15: 按订单下单月份（YYYY-MM）统计真实用户的月度GMV、对应订单的已通过退款金额、净GMV及退款金额占比（已通过退款/GMV，保留4位小数），按月份升序。

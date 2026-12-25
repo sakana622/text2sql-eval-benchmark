@@ -1,2 +1,73 @@
-# text2sql-eval-benchmark
-Text2SQL evaluation benchmark (45 stratified cases), semantic-layer rules, Bad Case taxonomy &amp; QA SOP (EX: 77.8% -> 100.0%) | 数据分析 Agent 评测与语义层质量治理闭环
+# Text2SQL 大模型输出评测与 Bad Case 质量归因实战项目
+
+面向 **数据分析 Agent / Text2SQL 质量评测、语义层治理与迭代闭环** 的端到端实战项目。基于 5 张仿真电商核心业务表与 45 道分层中文取数评测题，使用 `deepseek-chat`（`temperature=0.0`，严格控制人设一致）完成 **V1 纯 DDL 基线 → V2 语义层口径注入 → V3 复核归因补丁** 三轮真实评测迭代。
+
+---
+
+## 一、三轮实测核心结果（`deepseek-chat`, N=45）
+
+> 注：人工复核初版评测底表时，同步识别并修正了 6 处评测脚本假阴性（Gold SQL 多带辅助中间列导致模型算对核心指标却被误杀），升级 `evaluate.py` 支持列子集投影校验，确保以下三轮数据在同一校准基准上严格可比。
+
+### 1. 整体指标对比
+| 迭代版本 | 改动变量（严格控制人设一致） | SQL 可执行率 | **执行准确率 (EX)** | Bad Case 数 | 净修复 / 回归退化 |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **V1 Baseline** | 仅提供 5 张表原始 DDL（无口径/关联规则） | 97.78% | **77.78%** (35/45) | 10 | 基线 |
+| **V2 Semantic** | + 6 项企业语义层指标口径与 1:N 防膨胀规范 | 100.00% | **88.89%** (40/45) | 5 | 修复 7 题 / 退化 2 题 (**+11.11 pp**) |
+| **V3 Semantic+Meta** | + 基于 V2 复核归因的 3 条规则（数据时间元数据、留存观察窗防截断、中文枚举标签） | **100.00%** | **100.00%** (45/45) | **0** | 较 V1 净修复 10 题 / 0 退化 (**+22.22 pp**) |
+
+### 2. 按难度与任务类型分层下钻（EX）
+| 分层维度 | 类别 | 题数 | V1 Baseline | V2 Semantic | V3 Semantic+Meta | V1 → V3 提升 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **难度** | Easy | 16 | 100.0% | 100.0% | 100.0% | +0.0 pp |
+| **难度** | Medium | 16 | 75.0% | 87.5% | **100.0%** | **+25.0 pp** |
+| **难度** | **Hard** | 13 | **53.8%** | **76.9%** | **100.0%** | **+46.2 pp** |
+| **任务类型** | 基础聚合与口径 | 9 | 100.0% | 100.0% | 100.0% | +0.0 pp |
+| **任务类型** | **多表关联防膨胀** | 9 | **55.6%** | **100.0%** | **100.0%** | **+44.4 pp** |
+| **任务类型** | **窗口函数与排名** | 9 | **66.7%** | **77.8%** | **100.0%** | **+33.3 pp** |
+| **任务类型** | **留存复购与分层** | 9 | **77.8%** | **77.8%** | **100.0%** | **+22.2 pp** |
+| **任务类型** | 边界条件与复合分析 | 9 | 88.9% | 88.9% | **100.0%** | **+11.1 pp** |
+
+---
+
+## 二、典型真实 Bad Case 复核与归因拆解
+
+### 案例 1：Q18（Hard · 多表关联防膨胀）—— 静默不报错但销量虚高 6 倍
+- **问题**：列出所有在售商品中，2026 年 6 月真实用户有效订单销量最低的 Top 5（含 0 销量）。
+- **V1 翻车根因（`E3` 关联顺序陷阱）**：`products LEFT JOIN order_items LEFT JOIN orders ON (6月 & 有效) LEFT JOIN users ON (is_test=0)` 后直接 `SUM(oi.quantity)`。由于 `order_items` 在关联过滤前已被拼入，1–5 月、取消单及测试账号的件数全部残留进 `SUM`，导致最低销量从真实 **12 件** 被静默算成 **76 件**。
+- **V2/V3 修复**：遵循语义层“先 CTE 过滤预聚合再 `LEFT JOIN`”规范，精准命中 `(42, 鲜焙食品单品06, 12)`。
+
+### 案例 2：Q17（Hard · 多表关联防膨胀）—— GMV 口径偏差 + 相关子查询静默“零退款”
+- **问题**：按支付渠道统计真实用户有效订单数、总件数、总 GMV 和净 GMV。
+- **V1 翻车根因（`E1/E2` 复合缺陷）**：① 直接用明细 `SUM(oi.quantity * oi.unit_price)` 替代订单实付 `orders.order_amount`，忽略整单优惠券折扣导致 GMV 虚高；② 在 `GROUP BY pay_channel` 中嵌入引用单行 `o.order_id` 的相关子查询算退款，SQLite 不报错但仅取任意一行，导致**净 GMV 等于总 GMV（静默零退款）**。
+- **V2/V3 修复**：按 `order_id` 分别用 CTE 预聚合 `order_items` 与 `refunds` 后再关联，三渠道 GMV 与净 GMV 精确对齐。
+
+### 案例 3：Q25 / Q26 / Q31 / Q36（V2 复核暴露的新隐蔽缺陷）—— 年份幻觉与留存窗提前截断
+- **年份幻觉（Q25/Q26/Q31）**：题目仅提“上半年”未写年份时，模型受预训练时间截断影响硬编码 `'2024-01-01'` 至 `'2024-07-01'`，在 2026 年业务库上直接返回空表或 `NULL`。
+- **留存观察窗截断（Q36）**：统计 1–5 月新客次月留存时，V2 在底座 CTE 过早写 `order_time < '2026-06-01'`，把 5 月新客在 6 月的留存行为误删。
+- **V3 修复**：补充数据时间元数据、留存 `T+1` 观察窗防截断规则及中文枚举标签约束后，5 题全数修复且 **0 回归退化**。
+
+> **防过拟合反思**：V3 在 45 题固定回归集上达到 100% EX，用于证明已知 Bad Case 全部闭环且无回归；在真实生产环境中，需进一步构建独立盲测集（Hold-out Set）并配合线上分层抽检持续监测泛化能力。
+
+---
+
+## 三、项目目录结构与复现指南
+
+- `build_db.py`：生成 5 张仿真电商业务表（`users` 500 行、`products` 60 行、`orders` 2,600 行、`order_items` 4,904 行、`refunds` 325 行），内置测试账号、多状态订单/退款、1:N 关联与 `NULL` 边界。
+- `build_benchmark.py`：生成并校验 45 道分层 Text2SQL 评测集（`data/benchmark_45.json`）。
+- `evaluate.py`：只读 SQLite 执行评测引擎、6 维自动错误初筛、Pandas 分层质量报表、两轮对比报告及人工复核底表 CSV。
+- `qa_metrics.py`：风险加权分层抽检（Easy 25% / Medium 40% / Hard 60%）与双人盲审一致性 **Cohen's Kappa** 度量。
+- `run_llm_eval.py`：支持 OpenAI 兼容 API 并发评测（带断点续跑与重试）及网页端分批导出。
+- `prompts_and_sop/eval_sop_and_semantic_layer.md`：企业语义层口径字典、6 维 Bad Case 分类体系与五步人工复核 SOP。
+- `results/`：沉淀 `v1/v2/v3` 完整模型输出 JSON、人工复核底表 CSV 与对比报告 Markdown。
+
+```bash
+# 1. 重建数据库与45道评测集
+python3 build_db.py && python3 build_benchmark.py
+
+# 2. 复现对比报告（直接基于 results/ 中已落盘的三轮预测结果）
+python3 evaluate.py --compare results/v1_preds.json results/v2_preds.json --tags v1_baseline v2_semantic
+python3 evaluate.py --compare results/v1_preds.json results/v3_preds.json --tags v1_baseline v3_semantic_meta
+
+# 3. 风险加权分层抽检与 Cohen's Kappa 示例
+python3 qa_metrics.py
+```

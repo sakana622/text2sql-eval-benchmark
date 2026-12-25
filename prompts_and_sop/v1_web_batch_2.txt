@@ -1,0 +1,71 @@
+你是一个 SQLite 数据分析助手。请根据下方表结构，将用户的中文问题准确转化为可执行的 SQLite SQL 查询语句。
+只输出 SQL 代码，不要输出解释文字。
+
+-- SQLite 数据库表结构
+CREATE TABLE users (
+    user_id INTEGER PRIMARY KEY,
+    register_date TEXT,       -- 注册日期 YYYY-MM-DD
+    city TEXT,                -- 城市（可能为 NULL）
+    channel TEXT,             -- 注册渠道：'App', 'MiniProgram', 'Web', 'Ads'
+    member_level TEXT,        -- 会员等级：'Normal', 'VIP', 'SVIP'
+    is_test INTEGER           -- 0=真实用户, 1=内部测试账号
+);
+
+CREATE TABLE products (
+    product_id INTEGER PRIMARY KEY,
+    product_name TEXT,
+    category TEXT,            -- '数码', '美妆', '服饰', '食品', '家居'
+    brand TEXT,
+    cost_price REAL,
+    list_price REAL,
+    is_active INTEGER         -- 1=在售, 0=已下架
+);
+
+CREATE TABLE orders (
+    order_id INTEGER PRIMARY KEY,
+    user_id INTEGER,
+    order_time TEXT,          -- 下单时间 YYYY-MM-DD HH:MM:SS
+    order_status TEXT,        -- 'paid', 'completed', 'cancelled', 'pending'
+    order_amount REAL,        -- 订单实付金额
+    discount_amount REAL,     -- 优惠金额（可能为 NULL）
+    coupon_code TEXT,         -- 优惠券码（未使用为 NULL）
+    pay_channel TEXT          -- 'WeChat', 'Alipay', 'Card'（未支付为 NULL）
+);
+
+CREATE TABLE order_items (
+    item_id INTEGER PRIMARY KEY,
+    order_id INTEGER,
+    product_id INTEGER,
+    quantity INTEGER,
+    unit_price REAL           -- 成交单价
+);
+
+CREATE TABLE refunds (
+    refund_id INTEGER PRIMARY KEY,
+    order_id INTEGER,
+    refund_time TEXT,         -- 退款时间 YYYY-MM-DD HH:MM:SS
+    refund_amount REAL,       -- 退款金额（同一订单可存在多笔部分退款）
+    refund_status TEXT,       -- 'approved', 'rejected', 'processing'
+    refund_reason TEXT
+);
+
+
+请依次为下方所有问题编写 SQLite SQL，并严格以单个 JSON 对象格式返回，格式如下（不要输出任何额外文字）：
+{"Q01": "SELECT ...", "Q02": "SELECT ..."}
+
+问题列表：
+- Q16: 统计包含“数码”类目商品的真实用户有效订单数量，以及这些订单的整单GMV总和（注意防止一笔订单含多件数码商品导致整单GMV重复计算，保留2位小数）。
+- Q17: 按支付渠道统计真实用户有效订单的订单数、商品总件数、总GMV和净GMV（扣除已通过退款，保留2位小数），按净GMV降序。
+- Q18: 列出所有在售（is_active=1）商品中，在2026年6月真实用户有效订单里总销售件数最低的Top 5商品（包含0销量的商品），输出product_id、product_name、category和6月销量，按销量升序、product_id升序。
+- Q19: 找出每个商品类目下，真实用户有效订单明细销售额（quantity*unit_price）排名前2的商品，输出category、product_name、sales_amount（保留2位小数）和类目内排名，按category升序、排名升序。
+- Q20: 计算2026年1至6月真实用户每月GMV及环比增长率（(本月-上月)/上月，保留4位小数，1月为NULL），按月份升序输出。
+- Q21: 计算2026年1至6月真实用户的月度GMV及截至当月的累计GMV（均保留2位小数），按月份升序。
+- Q22: 计算2026年1至6月真实用户每月GMV以及包含当月在内的近3个月滚动平均GMV（不足3个月按实际已有月数均值算，保留2位小数），按月份升序。
+- Q23: 统计每个商品类目下明细销售额占全平台明细总销售额的比例（保留4位小数），按占比降序输出category、category_sales和sales_share。
+- Q24: 找出每个注册渠道（channel）中，真实用户有效订单GMV排名前2的城市（城市为NULL记为“未知”），输出channel、city_name、gmv（保留2位小数）和渠道内排名，按channel升序、排名升序。
+- Q25: 统计真实用户中，首笔有效订单金额大于500元的用户人数，以及这些用户上半年总GMV占全平台真实用户总GMV的比例（保留4位小数）。
+- Q26: 按真实用户上半年有效订单总GMV从高到低排序，统计消费额排名前10%（按总有效下单人数向上取整或NTILE/行号<=0.1*N：采用 rn <= CEIL/CAST 精准口径：row_number <= (total_buyers * 0.1)）的头部用户数及其贡献GMV占比（保留4位小数）。
+- Q27: 找出2026年1至6月每个月商品明细销售额排名第1的类目，输出order_month、category和该月类目销售额（保留2位小数），按月份升序。
+- Q28: 计算2026年上半年真实用户的整体复购率（有效订单数>=2的用户数 / 有效订单数>=1的用户数，保留4位小数），同时输出复购用户数和总下单用户数。
+- Q29: 按会员等级（member_level）统计真实注册用户的下单转化率（有有效订单的真实用户数 / 该等级总真实注册用户数，保留4位小数），按转化率降序。
+- Q30: 按注册渠道（channel）统计真实用户的复购率（该渠道有效订单数>=2的用户数 / 该渠道有有效订单的用户数，保留4位小数），按复购率降序。
